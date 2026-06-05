@@ -15,10 +15,15 @@ pub struct PlayerInput {
     pub jump_released: bool,
     /// Latched roll press — cleared when `move_player` consumes it.
     pub roll_buffered: bool,
+    /// True when the active input device this frame was a gamepad.
+    pub using_gamepad: bool,
 }
+
+const STICK_DEADZONE: f32 = 0.18;
 
 pub fn collect_player_input(
     keys: Res<ButtonInput<KeyCode>>,
+    gamepads: Query<&Gamepad>,
     mut input: ResMut<PlayerInput>,
 ) {
     let mut move_axis = Vec2::ZERO;
@@ -35,16 +40,42 @@ pub fn collect_player_input(
         move_axis.x += 1.0;
     }
 
-    if keys.just_pressed(KeyCode::Space) {
+    let mut jump_buffered = keys.just_pressed(KeyCode::Space);
+    let mut roll_buffered = keys.just_pressed(KeyCode::KeyQ);
+    let mut sprint = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+    let mut crouch = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
+    let mut using_gamepad = false;
+
+    for gamepad in gamepads.iter() {
+        let lx = gamepad.get(GamepadAxis::LeftStickX).unwrap_or(0.0);
+        let ly = gamepad.get(GamepadAxis::LeftStickY).unwrap_or(0.0);
+        let stick = Vec2::new(lx, -ly);
+        if stick.length() > STICK_DEADZONE {
+            move_axis = stick.normalize();
+            using_gamepad = true;
+        }
+
+        sprint |= gamepad.pressed(GamepadButton::RightTrigger2);
+        crouch |= gamepad.pressed(GamepadButton::LeftTrigger2);
+        jump_buffered |= gamepad.just_pressed(GamepadButton::South);
+        roll_buffered |= gamepad.just_pressed(GamepadButton::East);
+        using_gamepad |= gamepad.pressed(GamepadButton::South)
+            || gamepad.pressed(GamepadButton::East)
+            || gamepad.pressed(GamepadButton::RightTrigger2)
+            || gamepad.pressed(GamepadButton::LeftTrigger2);
+    }
+
+    if jump_buffered {
         input.jump_buffered = true;
     }
-    if keys.just_pressed(KeyCode::KeyQ) {
+    if roll_buffered {
         input.roll_buffered = true;
     }
 
     input.move_axis = move_axis;
-    input.sprint = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
-    input.crouch = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
+    input.sprint = sprint;
+    input.crouch = crouch;
     input.jump_held = keys.pressed(KeyCode::Space);
     input.jump_released = keys.just_released(KeyCode::Space);
+    input.using_gamepad = using_gamepad;
 }

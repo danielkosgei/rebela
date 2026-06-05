@@ -98,10 +98,12 @@ fn inject_animation_events(
     };
     add_footfall_pair(walk, walk_dur);
 
-    let Some(sprint) = clips.get_mut(&sprint_clip) else {
-        return;
-    };
-    add_footfall_pair(sprint, sprint_dur * 0.7);
+    if sprint_clip != walk_clip {
+        let Some(sprint) = clips.get_mut(&sprint_clip) else {
+            return;
+        };
+        add_footfall_pair(sprint, sprint_dur);
+    }
 
     let Some(crouch_walk) = clips.get_mut(&crouch_clip) else {
         return;

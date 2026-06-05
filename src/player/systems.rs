@@ -8,12 +8,16 @@ use bevy_animation::transition::AnimationTransitions;
 
 use crate::animation::PlayerAnimations;
 use crate::camera::components::OrbitCamera;
+use crate::player::anim_blend::{
+    compute_locomotion_blend, is_oneshot_anim, lerp_locomotion_blend,
+};
 use crate::player::components::{
     CrouchBlend, CrouchState, GroundDetection, GroundedState, JumpState, LastPlayedAnim,
-    LocomotionDebug, Player, PlayerAnim, PlayerAnimState, PlayerAnimTimers, PlayerMesh,
-    PlayerVisual, Speed, SprintState,
+    LocomotionAnimBlend, LocomotionDebug, Player, PlayerAnim, PlayerAnimState, PlayerAnimTimers,
+    PlayerMesh, PlayerVisual, SprintState,
 };
 use crate::player::input::PlayerInput;
+use crate::tuning::LocomotionTuning;
 
 const CAPSULE_RADIUS: f32 = 0.3;
 const CAPSULE_HALF_HEIGHT_STAND: f32 = 0.5;
@@ -35,55 +39,37 @@ const JUMP_VELOCITY_SPRINT: f32 = 9.0;
 // Roll: crossfades, crouch-roll, interruptible recovery, roll_move_timer split.
 // World: slope-aware grounding, autostep, slope slide callback.
 // --- Deferred ---
-// Gamepad, stamina, VFX/SFX, FOV bump, i-frames, toggle sprint/crouch, backward/strafe clips,
+// Stamina, VFX/SFX, FOV bump, i-frames, toggle sprint/crouch, backward/strafe clips,
 // sprint stop clip, land VFX/SFX.
 
-const WALK_SPEED: f32 = 4.5;
-const SPRINT_SPEED: f32 = 9.0;
-const CROUCH_SPEED: f32 = 2.0;
 const CROUCH_CENTER_DROP: f32 = CAPSULE_HALF_HEIGHT_STAND - CAPSULE_HALF_HEIGHT_CROUCH;
-const GROUND_ACCEL: f32 = 40.0;
-const SPRINT_ACCEL: f32 = 55.0;
-const CROUCH_ACCEL: f32 = 28.0;
 const AIR_ACCEL: f32 = 12.0;
-const GROUND_DECEL: f32 = 30.0;
 const AIR_DECEL: f32 = 2.0;
 /// Brief post-land input stabilization (0.0 = instant sprint out of land).
 const LAND_RECOVERY_TIME: f32 = 0.0;
-/// Max time land oneshot influences FSM when player holds no input.
-const LAND_ANIM_MAX_TIME: f32 = 0.20;
+/// Min wall-clock time for a soft/medium land oneshot.
+const LAND_ANIM_MIN_TIME: f32 = 0.18;
 const ROLL_COOLDOWN: f32 = 1.0;
-const ROLL_SPEED: f32 = 10.0;
-const ROLL_MOVE_FRACTION: f32 = 0.72;
 const ROLL_FACE_SLERP: f32 = 40.0;
 const COYOTE_TIME: f32 = 0.12;
 const JUMP_BUFFER: f32 = 0.10;
 const JUMP_CUT_MULTIPLIER: f32 = 0.45;
 const JUMP_APEX_VY: f32 = 0.5;
 const LAND_VY_THRESHOLD: f32 = 2.0;
-const HEAVY_LAND_SPEED: f32 = 12.0;
-const SOFT_LAND_MAX_FALL: f32 = 4.0;
-const MEDIUM_LAND_MAX_FALL: f32 = 12.0;
 const FACE_SLERP: f32 = 20.0;
 const SPRINT_FACE_SLERP: f32 = 12.0;
 const SPRINT_BLEED_TIME: f32 = 0.25;
 const SPRINT_STOP_MIN_SPEED: f32 = 5.0;
 const SPRINT_STOP_TIME: f32 = 0.22;
-const SPRINT_STOP_DECEL: f32 = 50.0;
 const COAST_GROUND_DECEL: f32 = 8.0;
 const SLOPE_UP_MAX_SLOW: f32 = 0.45;
 const SLOPE_DOWN_MAX_BOOST: f32 = 0.12;
-const SPRINT_HYSTERESIS_SPEED: f32 = 3.0;
 const STRAFE_SPEED_FACTOR: f32 = 0.75;
 const BACKWARD_SPEED_FACTOR: f32 = 0.55;
 const FALL_LOOP_MIN_TIME: f32 = 0.15;
 const CROUCH_BLEND_TIME: f32 = 0.15;
 const STEP_HEIGHT: f32 = 0.35;
 const STEP_PROBE_DISTANCE: f32 = 0.4;
-const WALK_ANIM_THRESHOLD: f32 = 0.2;
-const SPRINT_ANIM_THRESHOLD: f32 = 0.1;
-const CLIP_SPEED_MIN: f32 = 0.6;
-const CLIP_SPEED_MAX: f32 = 1.4;
 
 struct VelocityDecomposition {
     normal_part: Vec3,
@@ -107,10 +93,11 @@ fn ceiling_blocks_stand(
         .is_some()
 }
 
-fn medium_land_duration(fall_speed: f32) -> f32 {
-    let t = ((fall_speed - SOFT_LAND_MAX_FALL) / (MEDIUM_LAND_MAX_FALL - SOFT_LAND_MAX_FALL))
+fn medium_land_duration(fall_speed: f32, tuning: &LocomotionTuning) -> f32 {
+    let t = ((fall_speed - tuning.soft_land_max_fall)
+        / (tuning.medium_land_max_fall - tuning.soft_land_max_fall))
         .clamp(0.0, 1.0);
-    f32::lerp(0.08, LAND_ANIM_MAX_TIME, t)
+    f32::lerp(LAND_ANIM_MIN_TIME, tuning.land_anim_max_time, t)
 }
 
 fn slope_speed_multiplier(
@@ -148,7 +135,7 @@ fn ground_ray_length(crouch_blend: f32) -> f32 {
 fn oneshot_duration(anim: &PlayerAnim, animations: &PlayerAnimations) -> Option<f32> {
     match anim {
         PlayerAnim::JumpStart => Some(animations.jump_start_duration),
-        PlayerAnim::JumpLand => Some(animations.jump_land_duration.min(LAND_ANIM_MAX_TIME)),
+        PlayerAnim::JumpLand => Some(animations.jump_land_duration),
         PlayerAnim::Roll => Some(animations.roll_duration),
         _ => None,
     }
@@ -173,32 +160,6 @@ fn can_interrupt_oneshot(
     }
 }
 
-fn grounded_locomotion_anim(
-    roll_pressed: bool,
-    wants_crouch: bool,
-    sprint_intent: bool,
-    has_input: bool,
-    has_forward_input: bool,
-    is_crouching: bool,
-) -> PlayerAnim {
-    if roll_pressed {
-        return PlayerAnim::Roll;
-    }
-    if wants_crouch || is_crouching {
-        if has_input {
-            return PlayerAnim::CrouchWalk;
-        }
-        return PlayerAnim::CrouchIdle;
-    }
-    if sprint_intent && has_forward_input && has_input {
-        return PlayerAnim::Sprint;
-    }
-    if has_input {
-        return PlayerAnim::Walk;
-    }
-    PlayerAnim::Idle
-}
-
 fn clear_roll_oneshot(timers: &mut PlayerAnimTimers) {
     timers.oneshot_timer = 0.0;
     timers.roll_move_timer = 0.0;
@@ -206,45 +167,21 @@ fn clear_roll_oneshot(timers: &mut PlayerAnimTimers) {
 }
 
 fn is_loop_anim(anim: &PlayerAnim) -> bool {
-    matches!(
-        anim,
-        PlayerAnim::Idle
-            | PlayerAnim::Walk
-            | PlayerAnim::Sprint
-            | PlayerAnim::CrouchIdle
-            | PlayerAnim::CrouchWalk
-            | PlayerAnim::JumpLoop
-    )
+    matches!(anim, PlayerAnim::JumpLoop)
 }
 
 fn transition_duration(from: Option<&PlayerAnim>, to: &PlayerAnim) -> Duration {
     let secs = match (from, to) {
         (None, _) => 0.0,
         (Some(PlayerAnim::Roll), PlayerAnim::JumpStart) => 0.08,
-        (Some(PlayerAnim::Roll), _)
-            if matches!(
-                to,
-                PlayerAnim::Idle
-                    | PlayerAnim::Walk
-                    | PlayerAnim::Sprint
-                    | PlayerAnim::CrouchIdle
-                    | PlayerAnim::CrouchWalk
-            ) =>
-        {
-            0.12
-        }
+        (Some(PlayerAnim::Roll), PlayerAnim::Locomotion) => 0.12,
         (Some(_), PlayerAnim::JumpStart) | (Some(_), PlayerAnim::Roll) => 0.05,
         (Some(PlayerAnim::JumpLoop), PlayerAnim::JumpLand)
         | (Some(PlayerAnim::JumpStart), PlayerAnim::JumpLand) => 0.08,
         (Some(PlayerAnim::JumpLand), _)
-        | (Some(PlayerAnim::JumpStart), PlayerAnim::Sprint)
-        | (Some(PlayerAnim::JumpStart), PlayerAnim::Walk)
-        | (Some(PlayerAnim::JumpStart), PlayerAnim::CrouchWalk)
-        | (Some(PlayerAnim::JumpStart), PlayerAnim::CrouchIdle) => 0.08,
-        (Some(PlayerAnim::Walk), PlayerAnim::Sprint)
-        | (Some(PlayerAnim::Sprint), PlayerAnim::Walk) => 0.12,
-        (Some(PlayerAnim::CrouchIdle), PlayerAnim::CrouchWalk)
-        | (Some(PlayerAnim::CrouchWalk), PlayerAnim::CrouchIdle) => 0.12,
+        | (Some(PlayerAnim::JumpStart), PlayerAnim::Locomotion) => 0.08,
+        (Some(_), PlayerAnim::Locomotion) => 0.12,
+        (Some(PlayerAnim::Locomotion), _) => 0.12,
         (Some(_), to) if is_loop_anim(to) => 0.15,
         _ => 0.1,
     };
@@ -376,11 +313,6 @@ pub fn spawn_player(mut commands: Commands, asset_server: Res<AssetServer>) {
     let player = commands
         .spawn((
             Player,
-            Speed {
-                walk: WALK_SPEED,
-                sprint: SPRINT_SPEED,
-                crouch: CROUCH_SPEED,
-            },
             PlayerAnimState::default(),
             LastPlayedAnim::default(),
             PlayerAnimTimers::default(),
@@ -402,6 +334,7 @@ pub fn spawn_player(mut commands: Commands, asset_server: Res<AssetServer>) {
         SprintState::default(),
         GroundDetection::default(),
         LocomotionDebug::default(),
+        LocomotionAnimBlend::default(),
     ));
 
     let mesh = commands
@@ -456,9 +389,7 @@ pub fn move_player(
     mut player_input: ResMut<PlayerInput>,
     mut query: Query<
         (
-            Entity,
             &mut Transform,
-            &Speed,
             &mut PlayerAnimState,
             &mut PlayerAnimTimers,
             &mut JumpState,
@@ -466,6 +397,7 @@ pub fn move_player(
             &mut CrouchBlend,
             &mut SprintState,
             &mut LocomotionDebug,
+            &mut LocomotionAnimBlend,
             &GroundDetection,
             &GroundedState,
             &mut LinearVelocity,
@@ -474,17 +406,21 @@ pub fn move_player(
         ),
         With<Player>,
     >,
+    player_entity: Query<Entity, With<Player>>,
     camera_query: Query<&OrbitCamera>,
     animations: Option<Res<PlayerAnimations>>,
+    tuning: Res<LocomotionTuning>,
+    mut diagnostics: ResMut<crate::diagnostics::LocomotionDiagnostics>,
     time: Res<Time<Fixed>>,
     move_and_slide: MoveAndSlide,
     spatial_query: SpatialQuery,
     mut commands: Commands,
 ) {
+    let Ok(entity) = player_entity.single() else {
+        return;
+    };
     let Ok((
-        entity,
         mut transform,
-        speed,
         mut anim_state,
         mut timers,
         mut jump_state,
@@ -492,6 +428,7 @@ pub fn move_player(
         mut crouch_blend,
         mut sprint_state,
         mut loco_debug,
+        mut anim_blend,
         ground_detection,
         grounded,
         mut velocity,
@@ -533,7 +470,7 @@ pub fn move_player(
             PlayerAnim::JumpLoop | PlayerAnim::JumpStart
         );
     let pending_roll_land = pending_land
-        && jump_state.max_fall_speed >= HEAVY_LAND_SPEED
+        && jump_state.max_fall_speed >= tuning.heavy_land_speed
         && timers.roll_cooldown <= 0.0;
     let hard_locomotion_locked = in_roll_move;
     let input_locked = in_roll_move || in_land_recovery;
@@ -588,8 +525,7 @@ pub fn move_player(
         && has_input
         && !is_crouching
         && grounded.is_grounded;
-    let can_enter_sprint = sprint_input
-        && (horizontal_speed > SPRINT_HYSTERESIS_SPEED || sprint_state.was_sprinting);
+    let can_enter_sprint = sprint_input;
 
     if can_enter_sprint {
         sprint_state.was_sprinting = true;
@@ -632,16 +568,16 @@ pub fn move_player(
     loco_debug.wish_dir = wish_dir;
 
     let mut target_speed = if is_crouching {
-        speed.crouch
+        tuning.crouch_speed
     } else if effective_sprint {
         if sprint_state.bleed_timer > 0.0 && !can_enter_sprint {
             let bleed_t = sprint_state.bleed_timer / SPRINT_BLEED_TIME;
-            speed.walk + (speed.sprint - speed.walk) * bleed_t
+            tuning.walk_speed + (tuning.sprint_speed - tuning.walk_speed) * bleed_t
         } else {
-            speed.sprint
+            tuning.sprint_speed
         }
     } else {
-        speed.walk
+        tuning.walk_speed
     };
 
     let speed_factor = if input.y < 0.0 {
@@ -661,7 +597,6 @@ pub fn move_player(
         );
     }
 
-    let sprint_intent = wants_sprint && has_forward_input && has_input && !is_crouching;
     let locomotion_intent = has_input
         || wants_sprint
         || wants_crouch
@@ -699,17 +634,17 @@ pub fn move_player(
             timers.roll_direction
         };
         if roll_dir.length_squared() > 0.01 {
-            velocity.x = roll_dir.x * ROLL_SPEED;
-            velocity.z = roll_dir.z * ROLL_SPEED;
+            velocity.x = roll_dir.x * tuning.roll_speed;
+            velocity.z = roll_dir.z * tuning.roll_speed;
         }
     } else if has_input {
         let accel = if grounded.is_grounded {
             if effective_sprint {
-                SPRINT_ACCEL
+                tuning.sprint_accel
             } else if is_crouching {
-                CROUCH_ACCEL
+                tuning.crouch_accel
             } else {
-                GROUND_ACCEL
+                tuning.ground_accel
             }
         } else {
             AIR_ACCEL
@@ -719,11 +654,11 @@ pub fn move_player(
         velocity.z += (tv.z - velocity.z) * (accel * dt).min(1.0);
     } else if grounded.is_grounded {
         let decel_rate = if in_sprint_stop {
-            SPRINT_STOP_DECEL
-        } else if coasting && horizontal_speed > speed.walk {
+            tuning.sprint_stop_decel
+        } else if coasting && horizontal_speed > tuning.walk_speed {
             COAST_GROUND_DECEL
         } else {
-            GROUND_DECEL
+            tuning.ground_decel
         };
         let decel = (decel_rate * dt).min(1.0);
         velocity.x *= 1.0 - decel;
@@ -896,11 +831,11 @@ pub fn move_player(
         velocity.z = result.projected_velocity.f32().z;
     } else {
         let decel_rate = if in_sprint_stop {
-            SPRINT_STOP_DECEL
-        } else if coasting && horizontal_speed > speed.walk {
+            tuning.sprint_stop_decel
+        } else if coasting && horizontal_speed > tuning.walk_speed {
             COAST_GROUND_DECEL
         } else {
-            GROUND_DECEL
+            tuning.ground_decel
         };
         let decel = (decel_rate * dt).min(1.0);
         velocity.x *= 1.0 - decel;
@@ -974,17 +909,6 @@ pub fn move_player(
 
     let in_oneshot = timers.oneshot_timer > 0.0;
     let horizontal_speed = Vec2::new(velocity.x, velocity.z).length();
-    let show_sprint_anim = !is_crouching
-        && !in_sprint_stop
-        && horizontal_speed > SPRINT_ANIM_THRESHOLD
-        && ((can_enter_sprint && has_forward_input) || coasting);
-    let show_walk_anim = !is_crouching
-        && horizontal_speed > WALK_ANIM_THRESHOLD
-        && !show_sprint_anim
-        && (has_input || in_sprint_stop || (grounded.is_grounded && coasting));
-    let show_crouch_walk =
-        is_crouching && has_input && horizontal_speed > WALK_ANIM_THRESHOLD;
-
     let at_apex = velocity.y <= JUMP_APEX_VY;
     let jump_takeoff = just_jumped && jump_state.active;
     let landing = !jump_takeoff
@@ -996,8 +920,9 @@ pub fn move_player(
             PlayerAnim::JumpLoop | PlayerAnim::JumpStart
         );
     let roll_landing = pending_roll_land && landing;
-    let soft_land = landing && jump_state.max_fall_speed < SOFT_LAND_MAX_FALL;
+    let soft_land = landing && jump_state.max_fall_speed < tuning.soft_land_max_fall;
     if soft_land {
+        diagnostics.record_land(jump_state.max_fall_speed, &tuning);
         jump_state.last_land_impact = jump_state.max_fall_speed;
         jump_state.active = false;
         jump_state.airborne = false;
@@ -1022,34 +947,22 @@ pub fn move_player(
             PlayerAnim::JumpStart => PlayerAnim::JumpStart,
             PlayerAnim::JumpLand => PlayerAnim::JumpLoop,
             _ if fall_ready => PlayerAnim::JumpLoop,
-            _ => PlayerAnim::Idle,
+            _ => PlayerAnim::Locomotion,
         }
     } else if in_roll_move || roll_pressed {
         PlayerAnim::Roll
     } else if interrupt_oneshot {
-        grounded_locomotion_anim(
-            roll_pressed,
-            wants_crouch,
-            sprint_intent || effective_sprint,
-            has_input,
-            has_forward_input,
-            is_crouching,
-        )
+        PlayerAnim::Locomotion
     } else if in_oneshot {
         anim_state.current.clone()
-    } else if show_crouch_walk {
-        PlayerAnim::CrouchWalk
-    } else if is_crouching {
-        PlayerAnim::CrouchIdle
-    } else if show_sprint_anim {
-        PlayerAnim::Sprint
-    } else if show_walk_anim {
-        PlayerAnim::Walk
     } else {
-        PlayerAnim::Idle
+        PlayerAnim::Locomotion
     };
 
     if anim_state.current != desired {
+        if is_oneshot_anim(&desired) {
+            timers.oneshot_stamp = timers.oneshot_stamp.wrapping_add(1);
+        }
         let exiting_roll = matches!(anim_state.current, PlayerAnim::Roll)
             && desired != PlayerAnim::Roll;
         let interrupting_oneshot = matches!(
@@ -1067,7 +980,7 @@ pub fn move_player(
         if let Some(anims) = animations.as_ref() {
             if desired == PlayerAnim::JumpLand {
                 let fall_speed = jump_state.max_fall_speed;
-                let cap = medium_land_duration(fall_speed);
+                let cap = medium_land_duration(fall_speed, &tuning);
                 timers.land_fall_speed = fall_speed;
                 timers.oneshot_timer = anims.jump_land_duration.min(cap);
                 timers.land_recovery_timer = LAND_RECOVERY_TIME;
@@ -1081,6 +994,7 @@ pub fn move_player(
             timers.oneshot_timer = 0.0;
         }
         if desired == PlayerAnim::JumpLand {
+            diagnostics.record_land(jump_state.max_fall_speed, &tuning);
             jump_state.last_land_impact = jump_state.max_fall_speed;
             jump_state.active = false;
             jump_state.airborne = false;
@@ -1102,7 +1016,7 @@ pub fn move_player(
             timers.roll_cooldown = ROLL_COOLDOWN;
             let move_time = animations
                 .as_ref()
-                .map(|a| (a.roll_duration * ROLL_MOVE_FRACTION).max(0.1))
+                .map(|a| (a.roll_duration * tuning.roll_move_fraction).max(0.1))
                 .unwrap_or(0.5);
             timers.roll_move_timer = move_time;
             let roll_dir = if roll_landing {
@@ -1127,15 +1041,36 @@ pub fn move_player(
         }
         anim_state.current = desired;
     }
+
+    let target_blend = if is_oneshot_anim(&anim_state.current) {
+        LocomotionAnimBlend {
+            layer: 0.0,
+            ..compute_locomotion_blend(
+                horizontal_speed,
+                crouch_blend.t,
+                effective_sprint && !is_crouching,
+                &tuning,
+            )
+        }
+    } else {
+        compute_locomotion_blend(
+            horizontal_speed,
+            crouch_blend.t,
+            effective_sprint && !is_crouching,
+            &tuning,
+        )
+    };
+    *anim_blend = lerp_locomotion_blend(
+        &*anim_blend,
+        &target_blend,
+        dt,
+        tuning.locomotion_blend_speed,
+    );
 }
 
 fn anim_node(animations: &PlayerAnimations, anim: &PlayerAnim) -> AnimationNodeIndex {
     match anim {
-        PlayerAnim::Idle => animations.idle,
-        PlayerAnim::Walk => animations.walk,
-        PlayerAnim::Sprint => animations.sprint,
-        PlayerAnim::CrouchIdle => animations.crouch_idle,
-        PlayerAnim::CrouchWalk => animations.crouch_walk,
+        PlayerAnim::Locomotion => animations.idle,
         PlayerAnim::JumpStart => animations.jump_start,
         PlayerAnim::JumpLoop => animations.jump_loop,
         PlayerAnim::JumpLand => animations.jump_land,
@@ -1159,7 +1094,10 @@ fn drive_animation(
 }
 
 pub fn update_player_animation(
-    mut player_query: Query<(Entity, &PlayerAnimState, &mut LastPlayedAnim), With<Player>>,
+    mut player_query: Query<
+        (Entity, &PlayerAnimState, &PlayerAnimTimers, &mut LastPlayedAnim),
+        With<Player>,
+    >,
     animations: Option<Res<PlayerAnimations>>,
     children: Query<&Children>,
     mut anim_players: Query<(
@@ -1171,11 +1109,16 @@ pub fn update_player_animation(
     let Some(animations) = animations else {
         return;
     };
-    let Ok((player_entity, state, mut last_played)) = player_query.single_mut() else {
+    let Ok((player_entity, state, timers, mut last_played)) = player_query.single_mut() else {
         return;
     };
 
-    if last_played.anim.as_ref() == Some(&state.current) {
+    if !is_oneshot_anim(&state.current) {
+        return;
+    }
+
+    if last_played.anim.as_ref() == Some(&state.current) && last_played.stamp == timers.oneshot_stamp
+    {
         return;
     }
 
@@ -1194,58 +1137,6 @@ pub fn update_player_animation(
     }
 
     last_played.anim = Some(state.current.clone());
+    last_played.stamp = timers.oneshot_stamp;
 }
 
-pub fn update_animation_speed(
-    player_query: Query<(&PlayerAnimState, &PlayerAnimTimers), With<Player>>,
-    velocity_query: Query<&LinearVelocity, With<Player>>,
-    animations: Option<Res<PlayerAnimations>>,
-    children: Query<&Children>,
-    player_entity: Query<Entity, With<Player>>,
-    mut anim_players: Query<(&mut AnimationPlayer, &AnimationTransitions)>,
-) {
-    let Some(animations) = animations else {
-        return;
-    };
-    let Ok((state, timers)) = player_query.single() else {
-        return;
-    };
-    let Ok(lin_vel) = velocity_query.single() else {
-        return;
-    };
-    let Ok(player_entity) = player_entity.single() else {
-        return;
-    };
-
-    let horizontal_speed = Vec2::new(lin_vel.x, lin_vel.z).length();
-    let (node, speed_scale) = match state.current {
-        PlayerAnim::Walk => (
-            animations.walk,
-            (horizontal_speed / WALK_SPEED).clamp(CLIP_SPEED_MIN, CLIP_SPEED_MAX),
-        ),
-        PlayerAnim::Sprint => (
-            animations.sprint,
-            (horizontal_speed / SPRINT_SPEED).clamp(CLIP_SPEED_MIN, CLIP_SPEED_MAX),
-        ),
-        PlayerAnim::CrouchWalk => (
-            animations.crouch_walk,
-            (horizontal_speed / CROUCH_SPEED).clamp(CLIP_SPEED_MIN, CLIP_SPEED_MAX),
-        ),
-        PlayerAnim::JumpLand if timers.land_fall_speed > 0.0 => (
-            animations.jump_land,
-            (timers.land_fall_speed / MEDIUM_LAND_MAX_FALL).clamp(CLIP_SPEED_MIN, CLIP_SPEED_MAX),
-        ),
-        _ => return,
-    };
-
-    for child in children.iter_descendants(player_entity) {
-        if let Ok((mut player, transitions)) = anim_players.get_mut(child) {
-            if transitions.get_main_animation() != Some(node) {
-                continue;
-            }
-            if let Some(active) = player.animation_mut(node) {
-                active.set_speed(speed_scale);
-            }
-        }
-    }
-}

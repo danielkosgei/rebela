@@ -1,3 +1,4 @@
+pub mod anim_blend;
 pub mod components;
 pub mod fixed_loop;
 pub mod input;
@@ -7,6 +8,7 @@ use bevy::prelude::*;
 
 use crate::state::AppState;
 use fixed_loop::{clear_fixed_timestep_flag, set_fixed_timestep_flag};
+use anim_blend::{sync_locomotion_anim_weights, update_blended_animation_speed};
 use input::collect_player_input;
 use systems::*;
 
@@ -34,8 +36,9 @@ impl Plugin for PlayerPlugin {
             .add_systems(
                 Update,
                 (
-                    update_player_animation,
-                    update_animation_speed.after(update_player_animation),
+                    sync_locomotion_anim_weights,
+                    update_player_animation.after(sync_locomotion_anim_weights),
+                    update_blended_animation_speed.after(update_player_animation),
                 )
                     .run_if(in_state(AppState::Playing)),
             );

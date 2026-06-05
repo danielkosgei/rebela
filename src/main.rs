@@ -5,9 +5,11 @@ use bevy::prelude::*;
 mod animation;
 mod camera;
 mod debug;
+mod diagnostics;
 mod game;
 mod player;
 mod state;
+mod tuning;
 mod vfx;
 mod world;
 
@@ -17,6 +19,8 @@ fn main() {
         .add_plugins(FrameTimeDiagnosticsPlugin::default())
         .add_plugins(PhysicsPlugins::default())
         .add_plugins((
+            tuning::TuningPlugin,
+            diagnostics::DiagnosticsPlugin,
             game::GamePlugin,
             world::WorldPlugin,
             player::PlayerPlugin,

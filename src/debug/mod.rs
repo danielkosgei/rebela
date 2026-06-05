@@ -5,9 +5,12 @@ use bevy::prelude::*;
 
 use crate::camera::components::OrbitCamera;
 use crate::state::AppState;
+use crate::player::anim_blend::dominant_locomotion_label;
 use crate::player::components::{
-    GroundedState, JumpState, LocomotionDebug, Player, PlayerAnimState, SprintState,
+    GroundedState, JumpState, LocomotionAnimBlend, LocomotionDebug, Player, PlayerAnimState,
+    SprintState,
 };
+use crate::player::input::PlayerInput;
 
 #[derive(Resource, Default)]
 pub struct DebugHudVisible(pub bool);
@@ -75,7 +78,7 @@ fn update_fps_counter(
 fn spawn_debug_hud(mut commands: Commands) {
     commands.spawn((
         DebugHudText,
-        Text::new("Locomotion debug (G) | shoulder swap (C) | zoom (V)"),
+        Text::new("Locomotion debug (G) | tuning (F3) | shoulder (C) | zoom (V)"),
         TextFont {
             font_size: 16.0,
             ..default()
@@ -116,17 +119,19 @@ fn update_debug_hud(
         (
             &LinearVelocity,
             &PlayerAnimState,
+            &LocomotionAnimBlend,
             &GroundedState,
             &JumpState,
             &SprintState,
         ),
         With<Player>,
     >,
+    input: Res<PlayerInput>,
 ) {
     if !visible.0 {
         return;
     }
-    let Ok((vel, anim, grounded, jump, sprint)) = player.single() else {
+    let Ok((vel, anim, blend, grounded, jump, sprint)) = player.single() else {
         return;
     };
     let Ok(mut text) = text.single_mut() else {
@@ -136,20 +141,28 @@ fn update_debug_hud(
     let speed_h = Vec2::new(vel.x, vel.z).length();
     let slope_deg = grounded.slope_angle.to_degrees();
 
+    let loco_label = dominant_locomotion_label(blend);
     **text = format!(
         "speed: {speed_h:.2} m/s\n\
-         anim: {:?}\n\
+         anim: {:?} | blend: {loco_label}\n\
+         weights: idle={:.2} jog={:.2} run={:.2} crouch_i={:.2} crouch_w={:.2}\n\
          grounded: {} | slope: {slope_deg:.1}°\n\
          fall_peak: {:.2} m/s | airborne: {:.2}s\n\
          sprint bleed: {:.2}s | stop: {:.2}s\n\
-         gizmos: wish=green vel=cyan normal=yellow\n\
+         input: {} | gizmos: wish=green vel=cyan\n\
          camera: pivot=magenta arm=white",
         anim.current,
+        blend.idle,
+        blend.walk,
+        blend.sprint,
+        blend.crouch_idle,
+        blend.crouch_walk,
         grounded.is_grounded,
         jump.max_fall_speed,
         jump.airborne_time,
         sprint.bleed_timer,
         sprint.stop_timer,
+        if input.using_gamepad { "gamepad" } else { "keyboard" },
     );
 }
 

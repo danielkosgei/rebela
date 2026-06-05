@@ -12,13 +12,6 @@ pub struct PlayerVisual {
     pub mesh: Entity,
 }
 
-#[derive(Component)]
-pub struct Speed {
-    pub walk: f32,
-    pub sprint: f32,
-    pub crouch: f32,
-}
-
 #[derive(Component, Default)]
 pub struct GroundedState {
     pub is_grounded: bool,
@@ -45,6 +38,19 @@ pub struct CrouchBlend {
 #[derive(Component, Default)]
 pub struct LocomotionDebug {
     pub wish_dir: Vec3,
+}
+
+/// Per-frame locomotion clip weights (idle/walk/sprint/crouch blend).
+#[derive(Component, Default, Clone, Copy)]
+pub struct LocomotionAnimBlend {
+    pub idle: f32,
+    pub walk: f32,
+    /// 0–1 run intensity when sprinting; drives jog playback, not a separate clip weight.
+    pub sprint: f32,
+    pub crouch_idle: f32,
+    pub crouch_walk: f32,
+    /// Fades to 0 during jump/roll/land oneshots.
+    pub layer: f32,
 }
 
 /// Sprint momentum bleed and hysteresis state.
@@ -77,7 +83,7 @@ pub struct PlayerAnimState {
 impl Default for PlayerAnimState {
     fn default() -> Self {
         Self {
-            current: PlayerAnim::Idle,
+            current: PlayerAnim::Locomotion,
         }
     }
 }
@@ -94,6 +100,8 @@ pub struct PlayerAnimTimers {
     pub land_recovery_timer: f32,
     /// Peak fall speed when the current land oneshot started (clip speed scaling).
     pub land_fall_speed: f32,
+    /// Bumped whenever a new oneshot starts so repeat rolls replay their clip.
+    pub oneshot_stamp: u32,
 }
 
 #[derive(Component, Default)]
@@ -118,15 +126,13 @@ pub struct JumpState {
 #[derive(Component, Default)]
 pub struct LastPlayedAnim {
     pub anim: Option<PlayerAnim>,
+    pub stamp: u32,
 }
 
 #[derive(PartialEq, Clone, Debug)]
 pub enum PlayerAnim {
-    Idle,
-    Walk,
-    Sprint,
-    CrouchIdle,
-    CrouchWalk,
+    /// Ground locomotion driven by speed-weighted clip blending.
+    Locomotion,
     JumpStart,
     JumpLoop,
     JumpLand,
