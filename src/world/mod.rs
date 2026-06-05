@@ -18,17 +18,18 @@ fn setup_world(
     // Directional light
     commands.spawn((
         DirectionalLight {
-            illuminance: 20_000.0,
+            color: Color::srgb(1.0, 0.96, 0.88),
+            illuminance: 24_000.0,
             shadows_enabled: true,
             ..default()
         },
-        Transform::from_rotation(Quat::from_euler(EulerRot::XYZ, -0.8, 0.4, 0.0)),
+        Transform::from_rotation(Quat::from_euler(EulerRot::XYZ, -0.75, 0.35, 0.0)),
     ));
 
     // Ambient light — component on its own entity in Bevy 0.18
     commands.spawn(AmbientLight {
-        color: Color::WHITE,
-        brightness: 400.0,
+        color: Color::srgb(0.82, 0.88, 0.98),
+        brightness: 280.0,
         ..default()
     });
 
@@ -132,6 +133,42 @@ fn setup_world(
             },
             TextColor(Color::WHITE),
             Transform::from_xyz(x, h + 0.8, z).with_scale(Vec3::splat(0.02)),
+        ));
+    }
+
+    // Shallow ramp (~15°) near spawn for slope walk/sprint testing
+    let ramp_len = 8.0_f32;
+    let ramp_h = 2.14_f32;
+    let ramp_angle = (ramp_h / ramp_len).atan();
+    commands.spawn((
+        Mesh3d(box_mesh(ramp_len, 0.4, 3.0)),
+        MeshMaterial3d(platform_mats[0].clone()),
+        Transform::from_xyz(6.0, ramp_h / 2.0, -6.0)
+            .with_rotation(Quat::from_rotation_x(-ramp_angle)),
+        RigidBody::Static,
+        Collider::cuboid(ramp_len, 0.4, 3.0),
+    ));
+
+    // Low tunnel for crouch-under and ceiling-block testing
+    let tunnel_x = -8.0_f32;
+    let tunnel_z = 4.0_f32;
+    let tunnel_w = 4.0_f32;
+    let tunnel_d = 4.0_f32;
+    let tunnel_h = 1.2_f32;
+    let wall_t = 0.3_f32;
+    for (x, y, z, w, h, d) in [
+        (tunnel_x, tunnel_h / 2.0, tunnel_z - tunnel_d / 2.0 - wall_t / 2.0, tunnel_w, tunnel_h, wall_t),
+        (tunnel_x, tunnel_h / 2.0, tunnel_z + tunnel_d / 2.0 + wall_t / 2.0, tunnel_w, tunnel_h, wall_t),
+        (tunnel_x - tunnel_w / 2.0 - wall_t / 2.0, tunnel_h / 2.0, tunnel_z, wall_t, tunnel_h, tunnel_d + wall_t * 2.0),
+        (tunnel_x + tunnel_w / 2.0 + wall_t / 2.0, tunnel_h / 2.0, tunnel_z, wall_t, tunnel_h, tunnel_d + wall_t * 2.0),
+        (tunnel_x, tunnel_h + wall_t / 2.0, tunnel_z, tunnel_w + wall_t * 2.0, wall_t, tunnel_d + wall_t * 2.0),
+    ] {
+        commands.spawn((
+            Mesh3d(box_mesh(w, h, d)),
+            MeshMaterial3d(wall_mat.clone()),
+            Transform::from_xyz(x, y, z),
+            RigidBody::Static,
+            Collider::cuboid(w, h, d),
         ));
     }
 
