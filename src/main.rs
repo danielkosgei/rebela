@@ -1,12 +1,22 @@
+use avian3d::prelude::*;
 use bevy::prelude::*;
-mod three_d_scene;
 
-use crate::three_d_scene::{grab_mouse, move_player, orbit_camera, setup};
+mod animation;
+mod camera;
+mod player;
+mod world;
 
 fn main() {
     App::new()
         .add_plugins(DefaultPlugins)
-        .add_systems(Startup, setup)
-        .add_systems(Update, (move_player, orbit_camera, grab_mouse))
+        .add_plugins(PhysicsPlugins::default())
+        // Uncomment to see collider outlines while developing:
+        .add_plugins(PhysicsDebugPlugin::default())
+        .add_plugins((
+            world::WorldPlugin,
+            player::PlayerPlugin,
+            camera::CameraPlugin,
+            animation::AnimationPlugin,
+        ))
         .run();
 }
