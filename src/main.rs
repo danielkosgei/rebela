@@ -1,5 +1,9 @@
 use bevy::prelude::*;
 
+mod data;
+mod game;
+mod items;
+
 fn main() {
     App::new()
         .add_plugins(DefaultPlugins.set(WindowPlugin {
@@ -9,10 +13,6 @@ fn main() {
             }),
             ..default()
         }))
-        .add_systems(Startup, setup)
+        .add_plugins((game::GamePlugin, items::ItemsPlugin))
         .run();
-}
-
-fn setup(mut commands: Commands) {
-    commands.spawn(Camera3d::default());
 }
