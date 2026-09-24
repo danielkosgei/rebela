@@ -1,12 +1,12 @@
-//! Player health and the health of whatever the player last hit.
+//! Player health bar and the health of whatever the player last hit.
 
 use bevy::prelude::*;
-use bevy::text::FontSize;
 
 use crate::combat::{Damaged, Dead, Health};
 use crate::game::GameSet;
 use crate::player::Player;
 use crate::stats::{Stat, Stats};
+use crate::ui::{self, BarFill, theme};
 
 pub(super) fn plugin(app: &mut App) {
     app.init_resource::<LastHit>()
@@ -25,49 +25,48 @@ struct LastHit {
 }
 
 #[derive(Component)]
-struct PlayerHealthText;
+struct PlayerVitals;
 
 #[derive(Component)]
-struct TargetText;
+struct TargetVitals;
+
+/// A label above a bar. The caller supplies the (positioned, column) node.
+fn labelled_bar(width: f32, color: Color) -> impl Bundle {
+    children![
+        (ui::body(""), TextShadow::default()),
+        ui::bar(width, 14.0, color),
+    ]
+}
 
 fn spawn_vitals(mut commands: Commands) {
-    let font = TextFont {
-        font_size: FontSize::Px(22.0),
-        ..default()
-    };
     commands.spawn((
-        PlayerHealthText,
-        Text::default(),
-        font.clone(),
-        TextColor(Color::WHITE),
-        TextShadow::default(),
+        PlayerVitals,
+        labelled_bar(260.0, theme::HEALTH),
         Node {
             position_type: PositionType::Absolute,
             left: px(24.0),
             bottom: px(24.0),
+            flex_direction: FlexDirection::Column,
+            row_gap: px(4.0),
             ..default()
         },
     ));
     commands.spawn((
-        TargetText,
-        Text::default(),
-        font,
-        TextColor(Color::srgb(1.0, 0.75, 0.7)),
-        TextShadow::default(),
+        TargetVitals,
+        labelled_bar(200.0, theme::HEALTH),
+        Visibility::Hidden,
         Node {
             position_type: PositionType::Absolute,
             left: px(24.0),
             top: px(24.0),
+            flex_direction: FlexDirection::Column,
+            row_gap: px(4.0),
             ..default()
         },
     ));
 }
 
-fn remember_hit(
-    hit: On<Damaged>,
-    players: Query<(), With<Player>>,
-    mut last: ResMut<LastHit>,
-) {
+fn remember_hit(hit: On<Damaged>, players: Query<(), With<Player>>, mut last: ResMut<LastHit>) {
     if hit.source.is_some_and(|s| players.contains(s)) {
         last.entity = Some(hit.entity);
         last.remaining = TARGET_SECONDS;
@@ -79,32 +78,51 @@ fn update_vitals(
     mut last: ResMut<LastHit>,
     player: Single<(&Health, &Stats, Has<Dead>), With<Player>>,
     targets: Query<(&Health, &Stats, Option<&Name>, Has<Dead>), Without<Player>>,
-    mut player_text: Single<&mut Text, (With<PlayerHealthText>, Without<TargetText>)>,
-    mut target_text: Single<&mut Text, (With<TargetText>, Without<PlayerHealthText>)>,
+    player_ui: Single<Entity, With<PlayerVitals>>,
+    target_ui: Single<(Entity, &mut Visibility), With<TargetVitals>>,
+    children: Query<&Children>,
+    mut texts: Query<&mut Text>,
+    mut fills: Query<&mut Node, With<BarFill>>,
 ) {
-    let (health, stats, dead) = player.into_inner();
-    let line = if dead {
-        "You died".to_string()
-    } else {
-        format!("HP {:.0} / {:.0}", health.current, stats.get(Stat::MaxHealth))
-    };
-    if player_text.0 != line {
-        player_text.0 = line;
-    }
-
-    last.remaining -= time.delta_secs();
-    let line = match last.entity.and_then(|e| targets.get(e).ok()) {
-        Some((health, stats, name, dead)) if last.remaining > 0.0 => {
-            let name = name.map_or("Target", |n| n.as_str());
-            if dead {
-                format!("{name}: dead")
-            } else {
-                format!("{name}: {:.0} / {:.0}", health.current, stats.get(Stat::MaxHealth))
+    // Write the label and bar fraction of one `labelled_bar`.
+    let mut show = |root: Entity, label: String, fraction: f32| {
+        for descendant in children.iter_descendants(root) {
+            if let Ok(mut text) = texts.get_mut(descendant)
+                && text.0 != label
+            {
+                text.0 = label.clone();
+            }
+            if let Ok(mut fill) = fills.get_mut(descendant) {
+                ui::set_bar(&mut fill, fraction);
             }
         }
-        _ => String::new(),
     };
-    if target_text.0 != line {
-        target_text.0 = line;
+
+    let (health, stats, dead) = player.into_inner();
+    let max = stats.get(Stat::MaxHealth);
+    let label = if dead {
+        "You died".to_string()
+    } else {
+        format!("{:.0} / {:.0}", health.current, max)
+    };
+    show(*player_ui, label, health.current / max.max(1.0));
+
+    last.remaining -= time.delta_secs();
+    let (target_root, mut visibility) = target_ui.into_inner();
+    match last.entity.and_then(|e| targets.get(e).ok()) {
+        Some((health, stats, name, dead)) if last.remaining > 0.0 => {
+            let name = name.map_or("Target", |n| n.as_str());
+            let label = if dead {
+                format!("{name} (dead)")
+            } else {
+                name.to_string()
+            };
+            let max = stats.get(Stat::MaxHealth).max(1.0);
+            show(target_root, label, health.current / max);
+            visibility.set_if_neq(Visibility::Inherited);
+        }
+        _ => {
+            visibility.set_if_neq(Visibility::Hidden);
+        }
     }
 }

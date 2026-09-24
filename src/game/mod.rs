@@ -34,13 +34,12 @@ impl Plugin for GamePlugin {
             )
             .add_systems(
                 Update,
-                (
-                    loading::advance_when_loaded.run_if(in_state(AppState::Loading)),
-                    state::toggle_pause,
-                ),
+                loading::advance_when_loaded.run_if(in_state(AppState::Loading)),
             )
-            .add_systems(OnEnter(AppState::Playing), state::on_enter_playing)
-            .add_systems(OnEnter(AppState::Paused), state::pause_time)
-            .add_systems(OnExit(AppState::Paused), state::resume_time);
+            .add_systems(
+                OnEnter(AppState::Playing),
+                (state::on_enter_playing, state::resume_time),
+            )
+            .add_systems(OnExit(AppState::Playing), state::pause_time);
     }
 }

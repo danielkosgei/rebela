@@ -1,13 +1,15 @@
-//! Third-person orbit camera: mouse / right stick to look, scroll to zoom,
+//! Third-person orbit camera driven by the `Look` and `Zoom` actions,
 //! pulled in when geometry is between it and the player. The cursor is
 //! captured while playing and released while paused.
 
 use avian3d::prelude::*;
 use bevy::input::common_conditions::input_just_pressed;
-use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions};
 
+use bevy_enhanced_input::prelude::Action;
+
+use crate::controls::{Look, Zoom};
 use crate::game::{AppState, GameSet};
 use crate::player::{HALF_HEIGHT, Player};
 
@@ -41,8 +43,6 @@ pub struct OrbitCamera {
     pub distance: f32,
     pub min_distance: f32,
     pub max_distance: f32,
-    pub mouse_sensitivity: f32,
-    pub stick_sensitivity: f32,
 }
 
 impl Default for OrbitCamera {
@@ -53,8 +53,6 @@ impl Default for OrbitCamera {
             distance: 7.0,
             min_distance: 2.0,
             max_distance: 14.0,
-            mouse_sensitivity: 0.003,
-            stick_sensitivity: 2.5,
         }
     }
 }
@@ -75,32 +73,24 @@ fn spawn_camera(mut commands: Commands) {
 }
 
 fn orbit_input(
-    mouse_motion: Res<AccumulatedMouseMotion>,
-    mouse_scroll: Res<AccumulatedMouseScroll>,
-    gamepads: Query<&Gamepad>,
+    look: Single<&Action<Look>>,
+    zoom: Single<&Action<Zoom>>,
     cursor: Single<&CursorOptions>,
-    time: Res<Time>,
     mut camera: Single<&mut OrbitCamera>,
 ) {
-    let mut look = Vec2::ZERO;
-    if cursor.grab_mode != CursorGrabMode::None {
-        look += mouse_motion.delta * camera.mouse_sensitivity;
+    // A free cursor means the window isn't ours to steer (e.g. alt-tabbed).
+    if cursor.grab_mode == CursorGrabMode::None {
+        return;
     }
-    for gamepad in &gamepads {
-        let stick = gamepad.right_stick();
-        if stick.length() > 0.15 {
-            look += Vec2::new(stick.x, -stick.y) * camera.stick_sensitivity * time.delta_secs();
-        }
-    }
+    let look = **look;
     camera.yaw -= look.x;
     camera.pitch = (camera.pitch - look.y).clamp(-PITCH_LIMIT, PITCH_LIMIT);
 
-    let scroll = match mouse_scroll.unit {
-        MouseScrollUnit::Line => mouse_scroll.delta.y,
-        MouseScrollUnit::Pixel => mouse_scroll.delta.y / 40.0,
-    };
-    camera.distance = (camera.distance * (1.0 - scroll * 0.1))
-        .clamp(camera.min_distance, camera.max_distance);
+    // Wheels report lines or pixels depending on the device; clamp so a
+    // pixel-precise touchpad can't zoom from one end to the other at once.
+    let zoom = zoom.clamp(-3.0, 3.0);
+    camera.distance =
+        (camera.distance * (1.0 - zoom * 0.1)).clamp(camera.min_distance, camera.max_distance);
 }
 
 fn follow_target(

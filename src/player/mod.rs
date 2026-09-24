@@ -11,6 +11,7 @@ use bevy::prelude::*;
 
 use crate::abilities::{AbilityId, Cooldowns, Loadout};
 use crate::combat::{Dead, Faction, Health, combatant};
+use crate::controls::gameplay_controls;
 use crate::hud::Notify;
 use crate::stats::{Stat, Stats};
 use crate::game::{AppState, GameSet};
@@ -35,10 +36,9 @@ impl Plugin for PlayerPlugin {
         app.persist_marked::<Transform, SaveTransform>("transform")
             .add_systems(OnExit(AppState::Loading), spawn_player)
             .add_observer(on_player_death)
-            .add_systems(
-                Update,
-                (input::read_movement_input, input::read_attack_input).in_set(GameSet::Input),
-            )
+            .add_observer(input::jump)
+            .add_observer(input::attack)
+            .add_systems(Update, input::read_movement.in_set(GameSet::Input))
             .add_systems(Update, respawn.in_set(GameSet::Simulation))
             .add_systems(
                 FixedUpdate,
@@ -61,6 +61,7 @@ fn spawn_player(
         SaveId::new("player"),
         SaveTransform,
         Interactor::default(),
+        gameplay_controls(),
         combatant(BaseStats::default()),
         (
             Faction::Player,

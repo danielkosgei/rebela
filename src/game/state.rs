@@ -1,27 +1,17 @@
 use bevy::prelude::*;
 
+/// Top-level game state. Game time (`Time<Virtual>`) runs only while
+/// `Playing`; every menu state pauses it.
 #[derive(States, Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum AppState {
     /// Waiting on the [`LoadingGate`](super::LoadingGate) (data, assets).
     #[default]
     Loading,
     Playing,
+    /// The pause menu.
     Paused,
-}
-
-pub(super) fn toggle_pause(
-    keys: Res<ButtonInput<KeyCode>>,
-    state: Res<State<AppState>>,
-    mut next: ResMut<NextState<AppState>>,
-) {
-    if !keys.just_pressed(KeyCode::Escape) {
-        return;
-    }
-    match state.get() {
-        AppState::Playing => next.set(AppState::Paused),
-        AppState::Paused => next.set(AppState::Playing),
-        AppState::Loading => {}
-    }
+    /// The inventory screen.
+    Inventory,
 }
 
 pub(super) fn on_enter_playing() {

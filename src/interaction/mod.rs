@@ -9,15 +9,17 @@
 
 use avian3d::prelude::*;
 use bevy::prelude::*;
+use bevy_enhanced_input::prelude::Start;
 
 use crate::camera::OrbitCamera;
+use crate::controls;
 use crate::game::GameSet;
 
 pub struct InteractionPlugin;
 
 impl Plugin for InteractionPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, read_interact_input.in_set(GameSet::Input))
+        app.add_observer(request_interaction)
             .add_systems(
                 Update,
                 (update_focus, trigger_interaction)
@@ -114,19 +116,13 @@ pub fn pick_focus(
         .map(|(_, c)| c.entity)
 }
 
-fn read_interact_input(
-    keys: Res<ButtonInput<KeyCode>>,
-    gamepads: Query<&Gamepad>,
+/// The interact control was pressed: act on the focus at the next update.
+fn request_interaction(
+    pressed: On<Start<controls::Interact>>,
     mut interactors: Query<&mut Interactor>,
 ) {
-    let pressed = keys.just_pressed(KeyCode::KeyE)
-        || gamepads
-            .iter()
-            .any(|g| g.just_pressed(GamepadButton::West));
-    if pressed {
-        for mut interactor in &mut interactors {
-            interactor.requested = true;
-        }
+    if let Ok(mut interactor) = interactors.get_mut(pressed.context) {
+        interactor.requested = true;
     }
 }
 

@@ -5,7 +5,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::combat::{Heal, Health};
 use crate::data::Registry;
-use crate::game::GameSet;
 use crate::hud::Notify;
 use crate::items::{EquipSlot, ItemDef, ItemId, UseEffect};
 use crate::save::PersistAppExt;
@@ -18,9 +17,11 @@ pub(super) fn plugin(app: &mut App) {
         .add_observer(equip)
         .add_observer(unequip)
         .add_observer(use_item)
+        // Not in a `GameSet`: equipping from the (paused) inventory screen
+        // must update stats immediately.
         .add_systems(
             Update,
-            sync_equipment_modifiers.in_set(GameSet::Simulation),
+            sync_equipment_modifiers.run_if(resource_exists::<Registry<ItemDef>>),
         );
 }
 

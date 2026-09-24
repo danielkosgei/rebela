@@ -3,9 +3,16 @@ name = "rebela"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+default = ["dev"]
+# Faster iteration: dynamic linking, system names in errors, dev tools and
+# asset hot-reloading. Release builds: `cargo build --release --no-default-features`.
+dev = ["bevy/dynamic_linking", "bevy/dev"]
+
 [dependencies]
 avian3d = "0.7"
-bevy = { version = "0.19.1", features = ["dynamic_linking", "serialize"] }
+bevy = { version = "0.19.1", features = ["serialize"] }
+bevy_enhanced_input = "0.26"
 ron = "0.12.2"
 serde = { version = "1.0.229", features = ["derive"] }
 

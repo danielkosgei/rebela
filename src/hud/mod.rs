@@ -1,8 +1,6 @@
-//! Minimal in-game HUD: the interaction prompt, short on-screen messages and
-//! a placeholder inventory panel. Placeholder styling; the UI foundation
-//! (step 9) replaces the look, not the events it listens to.
+//! In-game HUD: health, the last-hit target, the interaction prompt and
+//! short on-screen messages. Styled with the `ui` theme.
 
-mod inventory_panel;
 mod vitals;
 
 use bevy::prelude::*;
@@ -16,13 +14,13 @@ pub struct HudPlugin;
 
 impl Plugin for HudPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((inventory_panel::plugin, vitals::plugin))
+        app.add_plugins(vitals::plugin)
             .add_systems(Startup, spawn_hud)
             .add_observer(show_notification)
-            .add_systems(
-                Update,
-                (update_prompt, expire_notification).in_set(GameSet::Presentation),
-            )
+            .add_systems(Update, update_prompt.in_set(GameSet::Presentation))
+            // Messages also show over menus (e.g. "Game saved"), so they
+            // expire on real time rather than paused game time.
+            .add_systems(Update, expire_notification)
             .add_systems(OnExit(AppState::Playing), hide_prompt);
     }
 }
@@ -65,7 +63,7 @@ fn spawn_hud(mut commands: Commands) {
         text_style.clone(),
         Visibility::Hidden,
     )]));
-    commands.spawn((row(true), children![(
+    commands.spawn((row(true), GlobalZIndex(20), children![(
         NotificationText { remaining: 0.0 },
         Text::default(),
         text_style,
@@ -111,7 +109,7 @@ fn show_notification(
 }
 
 fn expire_notification(
-    time: Res<Time>,
+    time: Res<Time<Real>>,
     note: Single<(&mut Visibility, &mut NotificationText)>,
 ) {
     let (mut visibility, mut note) = note.into_inner();

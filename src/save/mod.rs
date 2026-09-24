@@ -16,25 +16,28 @@
 //!   must be re-creatable from their saved components alone; visuals are added
 //!   by systems reacting to those components.
 //!
-//! Dev hotkeys while playing: F5 quicksaves, F9 quickloads.
+//! While playing, the `QuickSave` / `QuickLoad` controls save to and load
+//! from [`QUICKSAVE_PATH`]; the pause menu uses the same slot.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::fs;
 use std::path::Path;
 
-use bevy::input::common_conditions::input_just_pressed;
 use bevy::prelude::*;
 use ron::value::RawValue;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::game::AppState;
+use bevy_enhanced_input::prelude::Start;
+
+use crate::controls::{QuickLoad, QuickSave};
+use crate::hud::Notify;
 
 /// Bump when the save layout changes in a way old saves can't be read as-is.
 pub const SAVE_VERSION: u32 = 1;
 
-const QUICKSAVE_PATH: &str = "saves/quicksave.ron";
+pub const QUICKSAVE_PATH: &str = "saves/quicksave.ron";
 
 pub struct SavePlugin;
 
@@ -42,14 +45,8 @@ impl Plugin for SavePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PersistRegistry>()
             .persist::<SaveTransform>("save_transform")
-            .add_systems(
-            Update,
-            (
-                quicksave.run_if(input_just_pressed(KeyCode::F5)),
-                quickload.run_if(input_just_pressed(KeyCode::F9)),
-            )
-                .run_if(in_state(AppState::Playing)),
-        );
+            .add_observer(quicksave)
+            .add_observer(quickload);
     }
 }
 
@@ -335,18 +332,24 @@ pub fn load_from_path(world: &mut World, path: &Path) -> Result<(), SaveError> {
     restore(world, &file)
 }
 
-fn quicksave(world: &mut World) {
-    match save_to_path(world, Path::new(QUICKSAVE_PATH)) {
-        Ok(()) => info!("saved to {QUICKSAVE_PATH}"),
-        Err(err) => error!("quicksave failed: {err}"),
-    }
+fn quicksave(_: On<Start<QuickSave>>, mut commands: Commands) {
+    commands.queue(|world: &mut World| {
+        let message = match save_to_path(world, Path::new(QUICKSAVE_PATH)) {
+            Ok(()) => "Game saved".to_string(),
+            Err(err) => format!("Save failed: {err}"),
+        };
+        world.trigger(Notify(message));
+    });
 }
 
-fn quickload(world: &mut World) {
-    match load_from_path(world, Path::new(QUICKSAVE_PATH)) {
-        Ok(()) => info!("loaded {QUICKSAVE_PATH}"),
-        Err(err) => error!("quickload failed: {err}"),
-    }
+fn quickload(_: On<Start<QuickLoad>>, mut commands: Commands) {
+    commands.queue(|world: &mut World| {
+        let message = match load_from_path(world, Path::new(QUICKSAVE_PATH)) {
+            Ok(()) => "Game loaded".to_string(),
+            Err(err) => format!("Load failed: {err}"),
+        };
+        world.trigger(Notify(message));
+    });
 }
 
 #[cfg(test)]
