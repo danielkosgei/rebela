@@ -1,0 +1,120 @@
+//! The playable world. For now a greybox test level built from primitives,
+//! with the shapes a character controller has to handle: flat ground, walls,
+//! a walkable ramp, a too-steep ramp, steps and ledges to jump on.
+
+use avian3d::prelude::*;
+use bevy::prelude::*;
+
+use crate::game::AppState;
+
+pub struct WorldPlugin;
+
+impl Plugin for WorldPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_plugins(PhysicsPlugins::default())
+            .insert_resource(ClearColor(Color::srgb(0.55, 0.66, 0.78)))
+            .add_systems(OnExit(AppState::Loading), spawn_test_level);
+    }
+}
+
+/// Everything belonging to the current level, so it can be unloaded as a unit.
+#[derive(Component)]
+pub struct LevelRoot;
+
+fn spawn_test_level(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let ground_mat = materials.add(Color::srgb(0.32, 0.34, 0.36));
+    let block_mat = materials.add(Color::srgb(0.55, 0.55, 0.6));
+    let ramp_mat = materials.add(Color::srgb(0.35, 0.55, 0.8));
+    let steep_mat = materials.add(Color::srgb(0.8, 0.4, 0.3));
+
+    let mut solid = |commands: &mut Commands,
+                     name: &str,
+                     size: Vec3,
+                     transform: Transform,
+                     material: &Handle<StandardMaterial>| {
+        let shape = Cuboid::from_size(size);
+        commands.spawn((
+            Name::new(name.to_string()),
+            LevelRoot,
+            Mesh3d(meshes.add(shape)),
+            MeshMaterial3d(material.clone()),
+            RigidBody::Static,
+            Collider::from(shape),
+            transform,
+        ));
+    };
+
+    solid(
+        &mut commands,
+        "Ground",
+        Vec3::new(80.0, 1.0, 80.0),
+        Transform::from_xyz(0.0, -0.5, 0.0),
+        &ground_mat,
+    );
+
+    // Boundary walls.
+    for (name, pos, size) in [
+        ("Wall N", Vec3::new(0.0, 2.0, -40.0), Vec3::new(80.0, 4.0, 1.0)),
+        ("Wall S", Vec3::new(0.0, 2.0, 40.0), Vec3::new(80.0, 4.0, 1.0)),
+        ("Wall W", Vec3::new(-40.0, 2.0, 0.0), Vec3::new(1.0, 4.0, 80.0)),
+        ("Wall E", Vec3::new(40.0, 2.0, 0.0), Vec3::new(1.0, 4.0, 80.0)),
+    ] {
+        solid(&mut commands, name, size, Transform::from_translation(pos), &block_mat);
+    }
+
+    // Blocks of increasing height to jump onto.
+    for (i, height) in [0.5_f32, 1.0, 1.5, 2.5].into_iter().enumerate() {
+        solid(
+            &mut commands,
+            &format!("Block {height}m"),
+            Vec3::new(3.0, height, 3.0),
+            Transform::from_xyz(-12.0 + i as f32 * 5.0, height / 2.0, -12.0),
+            &block_mat,
+        );
+    }
+
+    // Stairs: 0.25 m risers need a jump for now (no step-up yet).
+    for i in 0..6 {
+        let height = 0.25 * (i + 1) as f32;
+        solid(
+            &mut commands,
+            &format!("Stair {i}"),
+            Vec3::new(2.0, height, 1.0),
+            Transform::from_xyz(12.0, height / 2.0, -6.0 - i as f32),
+            &block_mat,
+        );
+    }
+
+    // A walkable 20° ramp and an unwalkable 55° ramp.
+    for (name, angle, x, material) in [
+        ("Ramp 20deg", 20.0_f32, -6.0, &ramp_mat),
+        ("Ramp 55deg", 55.0, 4.0, &steep_mat),
+    ] {
+        let length = 8.0;
+        let angle = angle.to_radians();
+        // Centre height so the top surface meets the ground at the low end.
+        let rise = length * angle.sin() / 2.0 - 0.2 / angle.cos();
+        solid(
+            &mut commands,
+            name,
+            Vec3::new(3.0, 0.4, length),
+            Transform::from_xyz(x, rise, 8.0).with_rotation(Quat::from_rotation_x(angle)),
+            material,
+        );
+    }
+
+    commands.spawn((
+        Name::new("Sun"),
+        LevelRoot,
+        DirectionalLight {
+            illuminance: 8000.0,
+            shadow_maps_enabled: true,
+            ..default()
+        },
+        Transform::default().looking_at(Vec3::new(-0.6, -1.0, -0.4), Vec3::Y),
+    ));
+}

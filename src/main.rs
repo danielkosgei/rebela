@@ -1,11 +1,14 @@
 use bevy::prelude::*;
 
+mod camera;
 mod combat;
 mod data;
 mod game;
 mod items;
+mod player;
 mod save;
 mod stats;
+mod world;
 
 fn main() {
     App::new()
@@ -22,6 +25,9 @@ fn main() {
             items::ItemsPlugin,
             stats::StatsPlugin,
             combat::CombatPlugin,
+            world::WorldPlugin,
+            player::PlayerPlugin,
+            camera::CameraPlugin,
         ))
         .run();
 }
