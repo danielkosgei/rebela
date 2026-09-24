@@ -1,6 +1,9 @@
 use bevy::prelude::*;
+use bevy::window::{CursorGrabMode, CursorOptions};
 
+use crate::abilities::{Loadout, UseAbility};
 use crate::camera::OrbitCamera;
+use crate::combat::Dead;
 
 use super::Player;
 
@@ -22,8 +25,13 @@ pub(super) fn read_movement_input(
     keys: Res<ButtonInput<KeyCode>>,
     gamepads: Query<&Gamepad>,
     camera: Query<&OrbitCamera>,
-    mut intent: Single<&mut MovementIntent, With<Player>>,
+    player: Single<(&mut MovementIntent, Has<Dead>), With<Player>>,
 ) {
+    let (mut intent, dead) = player.into_inner();
+    if dead {
+        *intent = MovementIntent::default();
+        return;
+    }
     let mut axis = Vec2::ZERO;
     for (key, dir) in [
         (KeyCode::KeyW, Vec2::Y),
@@ -57,4 +65,34 @@ pub(super) fn read_movement_input(
     if jump {
         intent.jump = true;
     }
+}
+
+/// Primary attack: left mouse (while the cursor is captured, so the click
+/// that re-captures it doesn't swing) or the right trigger. The swing goes
+/// where the camera looks.
+pub(super) fn read_attack_input(
+    mouse: Res<ButtonInput<MouseButton>>,
+    gamepads: Query<&Gamepad>,
+    cursor: Single<&CursorOptions>,
+    camera: Query<&OrbitCamera>,
+    mut player: Query<(Entity, &Loadout, &mut Transform), (With<Player>, Without<Dead>)>,
+    mut commands: Commands,
+) {
+    let clicked = mouse.just_pressed(MouseButton::Left) && cursor.grab_mode != CursorGrabMode::None;
+    let triggered = gamepads
+        .iter()
+        .any(|g| g.just_pressed(GamepadButton::RightTrigger2));
+    if !(clicked || triggered) {
+        return;
+    }
+    let Ok((entity, loadout, mut transform)) = player.single_mut() else {
+        return;
+    };
+    if let Ok(camera) = camera.single() {
+        transform.rotation = Quat::from_rotation_y(camera.yaw);
+    }
+    commands.trigger(UseAbility {
+        entity,
+        ability: loadout.primary.clone(),
+    });
 }

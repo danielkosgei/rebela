@@ -1,8 +1,10 @@
 use bevy::prelude::*;
 
+mod abilities;
 mod camera;
 mod combat;
 mod data;
+mod enemies;
 mod game;
 mod hud;
 mod interaction;
@@ -30,6 +32,8 @@ fn main() {
             items::ItemsPlugin,
             stats::StatsPlugin,
             combat::CombatPlugin,
+            abilities::AbilitiesPlugin,
+            enemies::EnemiesPlugin,
             world::WorldPlugin,
             player::PlayerPlugin,
             camera::CameraPlugin,

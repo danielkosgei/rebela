@@ -1,6 +1,6 @@
 //! The player character: spawning, input and movement.
 
-mod controller;
+pub(crate) mod controller;
 mod input;
 
 pub use controller::{CharacterController, CharacterState};
@@ -9,7 +9,10 @@ pub use input::MovementIntent;
 use avian3d::prelude::*;
 use bevy::prelude::*;
 
-use crate::combat::combatant;
+use crate::abilities::{AbilityId, Cooldowns, Loadout};
+use crate::combat::{Dead, Faction, Health, combatant};
+use crate::hud::Notify;
+use crate::stats::{Stat, Stats};
 use crate::game::{AppState, GameSet};
 use crate::interaction::Interactor;
 use crate::inventory::{Equipment, Inventory};
@@ -22,6 +25,8 @@ const LENGTH: f32 = 1.1;
 /// Distance from the capsule centre to its bottom.
 pub const HALF_HEIGHT: f32 = RADIUS + LENGTH / 2.0;
 const INVENTORY_SLOTS: usize = 20;
+const SPAWN_POINT: Vec3 = Vec3::new(0.0, HALF_HEIGHT + 0.5, 0.0);
+const RESPAWN_SECONDS: f32 = 3.0;
 
 pub struct PlayerPlugin;
 
@@ -29,7 +34,12 @@ impl Plugin for PlayerPlugin {
     fn build(&self, app: &mut App) {
         app.persist_marked::<Transform, SaveTransform>("transform")
             .add_systems(OnExit(AppState::Loading), spawn_player)
-            .add_systems(Update, input::read_movement_input.in_set(GameSet::Input))
+            .add_observer(on_player_death)
+            .add_systems(
+                Update,
+                (input::read_movement_input, input::read_attack_input).in_set(GameSet::Input),
+            )
+            .add_systems(Update, respawn.in_set(GameSet::Simulation))
             .add_systems(
                 FixedUpdate,
                 controller::move_characters.run_if(in_state(AppState::Playing)),
@@ -52,10 +62,18 @@ fn spawn_player(
         SaveTransform,
         Interactor::default(),
         combatant(BaseStats::default()),
-        (Inventory::with_capacity(INVENTORY_SLOTS), Equipment::default()),
+        (
+            Faction::Player,
+            Loadout {
+                primary: AbilityId::new("slash"),
+            },
+            Cooldowns::default(),
+            Inventory::with_capacity(INVENTORY_SLOTS),
+            Equipment::default(),
+        ),
         Mesh3d(meshes.add(Capsule3d::new(RADIUS, LENGTH))),
         MeshMaterial3d(materials.add(Color::srgb(0.95, 0.8, 0.3))),
-        Transform::from_xyz(0.0, HALF_HEIGHT + 0.5, 0.0),
+        Transform::from_translation(SPAWN_POINT),
         // Kinematic: moved only by the controller's move-and-slide, never by
         // the solver. Interpolation smooths fixed-step motion between frames.
         (
@@ -68,6 +86,54 @@ fn spawn_player(
         CharacterState::default(),
         MovementIntent::default(),
     ));
+}
+
+/// Counts down to bringing a dead player back.
+#[derive(Component, Debug)]
+struct Respawning {
+    remaining: f32,
+}
+
+/// Starts the respawn countdown whenever the player becomes `Dead`, whether
+/// by dying or by loading a save made while dead.
+fn on_player_death(
+    dead: On<Add, Dead>,
+    players: Query<(), With<Player>>,
+    mut commands: Commands,
+) {
+    if players.contains(dead.entity) {
+        commands.entity(dead.entity).insert(Respawning {
+            remaining: RESPAWN_SECONDS,
+        });
+        commands.trigger(Notify("You died".into()));
+    }
+}
+
+fn respawn(
+    time: Res<Time>,
+    mut players: Query<
+        (
+            Entity,
+            &mut Respawning,
+            &Stats,
+            &mut Health,
+            &mut Transform,
+            &mut LinearVelocity,
+        ),
+        With<Player>,
+    >,
+    mut commands: Commands,
+) {
+    for (entity, mut respawning, stats, mut health, mut transform, mut velocity) in &mut players {
+        respawning.remaining -= time.delta_secs();
+        if respawning.remaining > 0.0 {
+            continue;
+        }
+        health.current = stats.get(Stat::MaxHealth);
+        transform.translation = SPAWN_POINT;
+        velocity.0 = Vec3::ZERO;
+        commands.entity(entity).remove::<(Dead, Respawning)>();
+    }
 }
 
 /// The controller running against real Avian physics, headless.

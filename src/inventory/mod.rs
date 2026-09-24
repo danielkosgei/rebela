@@ -12,7 +12,7 @@ mod equipment;
 mod world;
 
 pub use equipment::{Equipment, Unequip, UseItem};
-pub use world::{Chest, pickup};
+pub use world::{Chest, Pickup, pickup};
 
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};

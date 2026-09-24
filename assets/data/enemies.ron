@@ -1,0 +1,13 @@
+[
+    (
+        id: "wolf",
+        name: "Wolf",
+        stats: (max_health: 50.0, attack: 8.0, defense: 0.0, move_speed: 4.2),
+        ability: "bite",
+        aggro_range: 9.0,
+        loot: [
+            (item: "wolf_pelt"),
+            (item: "potion_small", chance: 0.35),
+        ],
+    ),
+]

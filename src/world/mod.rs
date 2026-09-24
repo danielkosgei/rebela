@@ -2,6 +2,7 @@
 //! with the shapes a character controller has to handle: flat ground, walls,
 //! a walkable ramp, a too-steep ramp, steps and ledges to jump on.
 
+mod presentation;
 mod props;
 
 use props::Sign;
@@ -10,6 +11,7 @@ use avian3d::prelude::*;
 use bevy::prelude::*;
 
 use crate::data::Registry;
+use crate::enemies::{ENEMY_HALF_HEIGHT, EnemyDef, EnemyId, enemy};
 use crate::game::AppState;
 use crate::interaction::Interactable;
 use crate::inventory::{Chest, Inventory, ItemStack, pickup};
@@ -20,7 +22,11 @@ pub struct WorldPlugin;
 
 impl Plugin for WorldPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((PhysicsPlugins::default(), props::PropsPlugin))
+        app.add_plugins((
+            PhysicsPlugins::default(),
+            props::PropsPlugin,
+            presentation::plugin,
+        ))
             .insert_resource(ClearColor(Color::srgb(0.55, 0.66, 0.78)))
             .add_systems(OnExit(AppState::Loading), spawn_test_level);
     }
@@ -35,6 +41,7 @@ fn spawn_test_level(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     items: Res<Registry<ItemDef>>,
+    enemies: Res<Registry<EnemyDef>>,
 ) {
     let ground_mat = materials.add(Color::srgb(0.32, 0.34, 0.36));
     let block_mat = materials.add(Color::srgb(0.55, 0.55, 0.6));
@@ -168,9 +175,7 @@ fn spawn_test_level(
         Transform::from_xyz(3.0, 1.4, -3.0),
     ));
 
-    // Items to pick up, and a chest.
-    let item_mesh = meshes.add(Cuboid::from_length(0.35));
-    let item_mat = materials.add(Color::srgb(0.9, 0.75, 0.2));
+    // Items to pick up (their model is added by `presentation`), and a chest.
     for (id, item, count, pos) in [
         ("test_level/pickup_sword", "iron_sword", 1, Vec3::new(-3.0, 0.2, -4.0)),
         ("test_level/pickup_boots", "swift_boots", 1, Vec3::new(-5.0, 0.2, -2.0)),
@@ -179,10 +184,8 @@ fn spawn_test_level(
         let item = ItemId::new(item);
         let name = items.get(&item).map_or(item.0.clone(), |d| d.name.clone());
         commands.spawn((
-            pickup(id, &name, item, count),
+            pickup(SaveId::new(id), &name, item, count),
             LevelRoot,
-            Mesh3d(item_mesh.clone()),
-            MeshMaterial3d(item_mat.clone()),
             Transform::from_translation(pos),
         ));
     }
@@ -207,6 +210,21 @@ fn spawn_test_level(
         Collider::from(chest),
         Transform::from_xyz(6.0, 0.4, 2.0),
     ));
+
+    // Wolves, away from the spawn point. Each has its own material so it can
+    // glow while winding up a bite.
+    let wolf = enemies
+        .get(&EnemyId::new("wolf"))
+        .expect("enemies.ron defines \"wolf\"");
+    let wolf_mesh = meshes.add(Capsule3d::new(0.4, 0.7));
+    for (id, x, z) in [("test_level/wolf_1", -15.0, 12.0), ("test_level/wolf_2", 16.0, 14.0)] {
+        commands.spawn((
+            enemy(wolf, id, Vec3::new(x, ENEMY_HALF_HEIGHT + 0.1, z)),
+            LevelRoot,
+            Mesh3d(wolf_mesh.clone()),
+            MeshMaterial3d(materials.add(Color::srgb(0.45, 0.4, 0.38))),
+        ));
+    }
 
     commands.spawn((
         Name::new("Sun"),

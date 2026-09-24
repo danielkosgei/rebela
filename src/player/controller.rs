@@ -123,7 +123,7 @@ pub fn step_velocity(
     next
 }
 
-pub(super) fn move_characters(
+pub(crate) fn move_characters(
     mut characters: Query<(
         Entity,
         &mut Transform,

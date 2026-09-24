@@ -21,6 +21,7 @@ pub struct CombatPlugin;
 impl Plugin for CombatPlugin {
     fn build(&self, app: &mut App) {
         app.persist::<Health>("health")
+            .persist::<Dead>("dead")
             .add_observer(apply_damage)
             .add_observer(apply_heal)
             .add_systems(Update, clamp_health.in_set(GameSet::Simulation));
@@ -35,9 +36,17 @@ pub struct Health {
 }
 
 /// Marks an entity whose health reached zero. It no longer takes damage or
-/// heals; whatever handles `Died` decides what happens next.
-#[derive(Component, Debug)]
+/// heals; whatever handles `Died` decides what happens next. Saved, so the
+/// dead stay dead after loading (without firing `Died` again).
+#[derive(Component, Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct Dead;
+
+/// Which side an entity fights for. Attacks hit entities of other factions.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Faction {
+    Player,
+    Hostile,
+}
 
 /// Stats and full health for a new fighting entity.
 pub fn combatant(base: BaseStats) -> impl Bundle {

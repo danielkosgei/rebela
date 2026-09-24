@@ -1,0 +1,22 @@
+[
+    (
+        id: "slash",
+        name: "Slash",
+        windup: 0.15,
+        recovery: 0.25,
+        cooldown: 0.5,
+        range: 2.2,
+        arc: 110.0,
+        power: 1.0,
+    ),
+    (
+        id: "bite",
+        name: "Bite",
+        windup: 0.5,
+        recovery: 0.4,
+        cooldown: 1.4,
+        range: 1.8,
+        arc: 80.0,
+        power: 1.0,
+    ),
+]

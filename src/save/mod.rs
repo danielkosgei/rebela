@@ -10,7 +10,11 @@
 //!   after loading by the systems that own it.
 //! - A save file is a versioned list of records, each a `SaveId` plus its
 //!   registered components stored as RON. Loading updates the entity that has
-//!   the same `SaveId`, or spawns one if none exists.
+//!   the same `SaveId`, or spawns one if none exists. A record is the entity's
+//!   whole saved state: registered components it doesn't list are removed.
+//! - Entities created during play (loot drops...) use [`SaveId::unique`] and
+//!   must be re-creatable from their saved components alone; visuals are added
+//!   by systems reacting to those components.
 //!
 //! Dev hotkeys while playing: F5 quicksaves, F9 quickloads.
 
@@ -36,7 +40,9 @@ pub struct SavePlugin;
 
 impl Plugin for SavePlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<PersistRegistry>().add_systems(
+        app.init_resource::<PersistRegistry>()
+            .persist::<SaveTransform>("save_transform")
+            .add_systems(
             Update,
             (
                 quicksave.run_if(input_just_pressed(KeyCode::F5)),
@@ -55,6 +61,19 @@ pub struct SaveId(pub String);
 impl SaveId {
     pub fn new(id: impl Into<String>) -> Self {
         Self(id.into())
+    }
+
+    /// A fresh id for an entity created during play, unique across sessions.
+    pub fn unique(prefix: &str) -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        Self(format!("{prefix}/{nanos:x}-{n}"))
     }
 }
 
@@ -107,12 +126,16 @@ impl From<std::io::Error> for SaveError {
 
 type SaveFn = fn(&EntityRef) -> Option<Result<Box<RawValue>, ron::Error>>;
 type LoadFn = fn(&mut EntityWorldMut, &RawValue) -> Result<(), ron::error::SpannedError>;
+type RemoveFn = fn(&mut EntityWorldMut);
 
 #[derive(Clone, Copy)]
 struct Persister {
     name: &'static str,
     save: SaveFn,
     load: LoadFn,
+    /// Removes the component when a record doesn't list it. `None` for marked
+    /// components, whose absence can just mean the marker wasn't there.
+    remove: Option<RemoveFn>,
 }
 
 /// The component types that are saved, by name.
@@ -138,8 +161,9 @@ pub trait PersistAppExt {
         M: Component;
 }
 
-/// Marks a saved entity whose `Transform` is part of its saved state.
-#[derive(Component, Debug, Default)]
+/// Marks a saved entity whose `Transform` is part of its saved state. Saved
+/// itself, so entities re-created from a save keep saving their transform.
+#[derive(Component, Debug, Default, Serialize, Deserialize)]
 pub struct SaveTransform;
 
 impl PersistAppExt for App {
@@ -147,7 +171,13 @@ impl PersistAppExt for App {
     where
         C: Component + Serialize + DeserializeOwned,
     {
-        register(self, name, save_component::<C>, load_component::<C>)
+        register(
+            self,
+            name,
+            save_component::<C>,
+            load_component::<C>,
+            Some(remove_component::<C>),
+        )
     }
 
     fn persist_marked<C, M>(&mut self, name: &'static str) -> &mut Self
@@ -155,11 +185,17 @@ impl PersistAppExt for App {
         C: Component + Serialize + DeserializeOwned,
         M: Component,
     {
-        register(self, name, save_marked_component::<C, M>, load_component::<C>)
+        register(self, name, save_marked_component::<C, M>, load_component::<C>, None)
     }
 }
 
-fn register<'a>(app: &'a mut App, name: &'static str, save: SaveFn, load: LoadFn) -> &'a mut App {
+fn register<'a>(
+    app: &'a mut App,
+    name: &'static str,
+    save: SaveFn,
+    load: LoadFn,
+    remove: Option<RemoveFn>,
+) -> &'a mut App {
     let mut registry = app
         .world_mut()
         .get_resource_or_insert_with(PersistRegistry::default);
@@ -167,7 +203,12 @@ fn register<'a>(app: &'a mut App, name: &'static str, save: SaveFn, load: LoadFn
         registry.persisters.iter().all(|p| p.name != name),
         "persisted component name `{name}` registered twice"
     );
-    registry.persisters.push(Persister { name, save, load });
+    registry.persisters.push(Persister {
+        name,
+        save,
+        load,
+        remove,
+    });
     app
 }
 
@@ -185,6 +226,10 @@ fn save_marked_component<C: Component + Serialize, M: Component>(
     } else {
         None
     }
+}
+
+fn remove_component<C: Component>(entity: &mut EntityWorldMut) {
+    entity.remove::<C>();
 }
 
 fn load_component<C: Component + DeserializeOwned>(
@@ -256,6 +301,15 @@ pub fn restore(world: &mut World, file: &SaveFile) -> Result<(), SaveError> {
                 name: p.name,
                 reason: err.to_string(),
             })?;
+        }
+        // Not in the record means not part of the saved state (e.g. `Dead`
+        // on an entity that was alive when saved).
+        for p in persisters.values() {
+            if let Some(remove) = p.remove
+                && !record.components.contains_key(p.name)
+            {
+                remove(&mut entity);
+            }
         }
     }
     Ok(())
@@ -406,6 +460,25 @@ mod tests {
         };
         assert!(has_transform("npc"));
         assert!(!has_transform("door"));
+    }
+
+    #[test]
+    fn components_missing_from_the_record_are_removed() {
+        let mut app = app();
+        let npc = app.world_mut().spawn((SaveId::new("npc"), Gold(5))).id();
+        let file = capture(app.world_mut()).unwrap();
+
+        // Gains a stance after saving; loading must take it away again.
+        app.world_mut().entity_mut(npc).insert(Stance::Idle);
+        restore(app.world_mut(), &file).unwrap();
+
+        assert!(app.world().get::<Stance>(npc).is_none());
+        assert_eq!(app.world().get::<Gold>(npc), Some(&Gold(5)));
+    }
+
+    #[test]
+    fn unique_ids_differ() {
+        assert_ne!(SaveId::unique("drop"), SaveId::unique("drop"));
     }
 
     #[test]

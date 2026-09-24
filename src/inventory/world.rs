@@ -25,6 +25,7 @@ pub(super) fn plugin(app: &mut App) {
 
 /// `count` of `item` lying in the world.
 #[derive(Component, Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[require(Visibility, Transform)]
 pub struct Pickup {
     pub item: ItemId,
     pub count: u32,
@@ -38,11 +39,12 @@ pub struct Chest;
 
 const PICK_UP: &str = "Pick up";
 
-/// Bundle for a pickup with a stable save id.
-pub fn pickup(id: &str, name: &str, item: ItemId, count: u32) -> impl Bundle {
+/// Bundle for a pickup. Level pickups get a stable id from level data;
+/// runtime drops use [`SaveId::unique`].
+pub fn pickup(id: SaveId, name: &str, item: ItemId, count: u32) -> impl Bundle {
     (
         Name::new(name.to_string()),
-        SaveId::new(id),
+        id,
         Pickup {
             item,
             count,
@@ -187,7 +189,7 @@ mod tests {
 
     fn spawn_pickup(app: &mut App, item: &str, count: u32) -> Entity {
         app.world_mut()
-            .spawn((pickup("p", "P", id(item), count), Visibility::default()))
+            .spawn(pickup(SaveId::new("p"), "P", id(item), count))
             .id()
     }
 
