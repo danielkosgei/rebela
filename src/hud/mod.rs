@@ -1,6 +1,8 @@
-//! Minimal in-game HUD: the interaction prompt and short on-screen messages.
-//! Placeholder styling; the UI foundation (step 9) replaces the look, not the
-//! events it listens to.
+//! Minimal in-game HUD: the interaction prompt, short on-screen messages and
+//! a placeholder inventory panel. Placeholder styling; the UI foundation
+//! (step 9) replaces the look, not the events it listens to.
+
+mod inventory_panel;
 
 use bevy::prelude::*;
 use bevy::text::FontSize;
@@ -13,7 +15,8 @@ pub struct HudPlugin;
 
 impl Plugin for HudPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, spawn_hud)
+        app.add_plugins(inventory_panel::plugin)
+            .add_systems(Startup, spawn_hud)
             .add_observer(show_notification)
             .add_systems(
                 Update,

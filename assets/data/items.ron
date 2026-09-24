@@ -5,11 +5,46 @@
         description: "Restores a little health.",
         category: Consumable,
         max_stack: 20,
+        on_use: Some(Heal(30.0)),
     ),
     (
         id: "iron_sword",
         name: "Iron Sword",
         description: "A plain blade.",
         category: Weapon,
+        equip: Some((
+            slot: MainHand,
+            modifiers: [(stat: Attack, kind: Flat, value: 8.0)],
+        )),
+    ),
+    (
+        id: "iron_helm",
+        name: "Iron Helm",
+        description: "Dented, but it holds.",
+        category: Armor,
+        equip: Some((
+            slot: Head,
+            modifiers: [
+                (stat: MaxHealth, kind: Flat, value: 20.0),
+                (stat: Defense, kind: Flat, value: 10.0),
+            ],
+        )),
+    ),
+    (
+        id: "swift_boots",
+        name: "Swift Boots",
+        description: "Light enough to forget you're wearing them.",
+        category: Armor,
+        equip: Some((
+            slot: Feet,
+            modifiers: [(stat: MoveSpeed, kind: Percent, value: 0.25)],
+        )),
+    ),
+    (
+        id: "wolf_pelt",
+        name: "Wolf Pelt",
+        description: "Thick fur. A tanner might want it.",
+        category: Material,
+        max_stack: 10,
     ),
 ]

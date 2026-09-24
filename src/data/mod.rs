@@ -8,7 +8,7 @@
 //! systems can rely on the registry existing.
 
 mod loader;
-mod registry;
+pub(crate) mod registry;
 
 pub use registry::Registry;
 
@@ -31,6 +31,11 @@ pub trait Def: DeserializeOwned + TypePath + Clone + Send + Sync + 'static {
     const KIND: &'static str;
 
     fn id(&self) -> &Self::Id;
+
+    /// Checks rules the types can't express. Loading fails on an error.
+    fn validate(&self) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// The parsed contents of one definition file.

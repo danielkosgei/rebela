@@ -9,8 +9,12 @@ use props::Sign;
 use avian3d::prelude::*;
 use bevy::prelude::*;
 
+use crate::data::Registry;
 use crate::game::AppState;
 use crate::interaction::Interactable;
+use crate::inventory::{Chest, Inventory, ItemStack, pickup};
+use crate::items::{ItemDef, ItemId};
+use crate::save::SaveId;
 
 pub struct WorldPlugin;
 
@@ -30,6 +34,7 @@ fn spawn_test_level(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    items: Res<Registry<ItemDef>>,
 ) {
     let ground_mat = materials.add(Color::srgb(0.32, 0.34, 0.36));
     let block_mat = materials.add(Color::srgb(0.55, 0.55, 0.6));
@@ -161,6 +166,46 @@ fn spawn_test_level(
         RigidBody::Static,
         Collider::from(board),
         Transform::from_xyz(3.0, 1.4, -3.0),
+    ));
+
+    // Items to pick up, and a chest.
+    let item_mesh = meshes.add(Cuboid::from_length(0.35));
+    let item_mat = materials.add(Color::srgb(0.9, 0.75, 0.2));
+    for (id, item, count, pos) in [
+        ("test_level/pickup_sword", "iron_sword", 1, Vec3::new(-3.0, 0.2, -4.0)),
+        ("test_level/pickup_boots", "swift_boots", 1, Vec3::new(-5.0, 0.2, -2.0)),
+        ("test_level/pickup_potions", "potion_small", 3, Vec3::new(1.5, 0.2, -5.0)),
+    ] {
+        let item = ItemId::new(item);
+        let name = items.get(&item).map_or(item.0.clone(), |d| d.name.clone());
+        commands.spawn((
+            pickup(id, &name, item, count),
+            LevelRoot,
+            Mesh3d(item_mesh.clone()),
+            MeshMaterial3d(item_mat.clone()),
+            Transform::from_translation(pos),
+        ));
+    }
+    let chest = Cuboid::new(1.2, 0.8, 0.8);
+    commands.spawn((
+        Name::new("Chest"),
+        LevelRoot,
+        SaveId::new("test_level/chest"),
+        Chest,
+        Inventory::with_items(
+            8,
+            [
+                ItemStack { item: ItemId::new("iron_helm"), count: 1 },
+                ItemStack { item: ItemId::new("wolf_pelt"), count: 4 },
+                ItemStack { item: ItemId::new("potion_small"), count: 2 },
+            ],
+        ),
+        Interactable::new("Search"),
+        Mesh3d(meshes.add(chest)),
+        MeshMaterial3d(materials.add(Color::srgb(0.5, 0.33, 0.18))),
+        RigidBody::Static,
+        Collider::from(chest),
+        Transform::from_xyz(6.0, 0.4, 2.0),
     ));
 
     commands.spawn((

@@ -6,6 +6,7 @@ mod data;
 mod game;
 mod hud;
 mod interaction;
+mod inventory;
 mod items;
 mod player;
 mod save;
@@ -33,6 +34,7 @@ fn main() {
             player::PlayerPlugin,
             camera::CameraPlugin,
             interaction::InteractionPlugin,
+            inventory::InventoryPlugin,
             hud::HudPlugin,
         ))
         .run();

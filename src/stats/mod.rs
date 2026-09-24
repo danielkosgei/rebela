@@ -2,8 +2,8 @@
 //!
 //! [`Stats`] holds the base values (persistent, saved, and authored in data
 //! files) and the active modifiers (derived state, never saved). Equipment and
-//! buffs add modifiers tagged with the entity that grants them and remove them
-//! by that same source, so the saved base values never drift.
+//! buffs add modifiers tagged with a [`ModifierSource`] and replace or remove
+//! them by that same source, so the saved base values never drift.
 //!
 //! Final value = (base + Σ flat) × (1 + Σ percent) × Π multiply, floored at 0.
 
@@ -71,13 +71,41 @@ pub enum ModifierKind {
     Multiply,
 }
 
+/// A stat change as authored in data (e.g. on an item), before it is
+/// attached to a character.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct StatModifier {
+    pub stat: Stat,
+    pub kind: ModifierKind,
+    pub value: f32,
+}
+
+/// What granted a modifier, so it can be removed or replaced as a group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ModifierSource {
+    /// An entity such as a buff or an aura.
+    Entity(Entity),
+    /// A named group owned by one system, e.g. `"equipment"`.
+    Group(&'static str),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Modifier {
     pub stat: Stat,
     pub kind: ModifierKind,
     pub value: f32,
-    /// The entity granting this modifier (an equipped item, a buff...).
-    pub source: Entity,
+    pub source: ModifierSource,
+}
+
+impl StatModifier {
+    pub fn from_source(self, source: ModifierSource) -> Modifier {
+        Modifier {
+            stat: self.stat,
+            kind: self.kind,
+            value: self.value,
+            source,
+        }
+    }
 }
 
 #[derive(Component, Debug, Clone, Default, Serialize, Deserialize)]
@@ -115,8 +143,23 @@ impl Stats {
     }
 
     /// Removes every modifier granted by `source`.
-    pub fn remove_modifiers_from(&mut self, source: Entity) {
+    pub fn remove_modifiers_from(&mut self, source: ModifierSource) {
         self.modifiers.retain(|m| m.source != source);
+    }
+
+    pub fn modifiers_from(&self, source: ModifierSource) -> impl Iterator<Item = &Modifier> {
+        self.modifiers.iter().filter(move |m| m.source == source)
+    }
+
+    /// Replaces all modifiers from `source` with `modifiers`.
+    pub fn set_modifiers_from(
+        &mut self,
+        source: ModifierSource,
+        modifiers: impl IntoIterator<Item = StatModifier>,
+    ) {
+        self.remove_modifiers_from(source);
+        self.modifiers
+            .extend(modifiers.into_iter().map(|m| m.from_source(source)));
     }
 }
 
@@ -124,11 +167,11 @@ impl Stats {
 mod tests {
     use super::*;
 
-    fn source() -> Entity {
-        World::new().spawn_empty().id()
+    fn source() -> ModifierSource {
+        ModifierSource::Entity(World::new().spawn_empty().id())
     }
 
-    fn modifier(kind: ModifierKind, value: f32, source: Entity) -> Modifier {
+    fn modifier(kind: ModifierKind, value: f32, source: ModifierSource) -> Modifier {
         Modifier {
             stat: Stat::Attack,
             kind,
@@ -165,9 +208,8 @@ mod tests {
 
     #[test]
     fn removing_a_source_only_removes_its_modifiers() {
-        let mut world = World::new();
-        let sword = world.spawn_empty().id();
-        let buff = world.spawn_empty().id();
+        let sword = ModifierSource::Group("equipment");
+        let buff = ModifierSource::Entity(World::new().spawn_empty().id());
         let mut stats = Stats::new(BaseStats {
             attack: 10.0,
             ..default()
@@ -175,6 +217,29 @@ mod tests {
         stats.add_modifier(modifier(ModifierKind::Flat, 5.0, sword));
         stats.add_modifier(modifier(ModifierKind::Flat, 3.0, buff));
         stats.remove_modifiers_from(sword);
+        assert_eq!(stats.get(Stat::Attack), 13.0);
+    }
+
+    #[test]
+    fn setting_a_source_replaces_only_that_source() {
+        let equipment = ModifierSource::Group("equipment");
+        let buff = source();
+        let mut stats = Stats::new(BaseStats {
+            attack: 10.0,
+            ..default()
+        });
+        stats.add_modifier(modifier(ModifierKind::Flat, 3.0, buff));
+        let sword = StatModifier {
+            stat: Stat::Attack,
+            kind: ModifierKind::Flat,
+            value: 8.0,
+        };
+        stats.set_modifiers_from(equipment, [sword]);
+        stats.set_modifiers_from(equipment, [sword]);
+        assert_eq!(stats.get(Stat::Attack), 21.0);
+        assert_eq!(stats.modifiers_from(equipment).count(), 1);
+
+        stats.set_modifiers_from(equipment, []);
         assert_eq!(stats.get(Stat::Attack), 13.0);
     }
 

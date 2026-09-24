@@ -12,6 +12,7 @@ use bevy::prelude::*;
 use crate::combat::combatant;
 use crate::game::{AppState, GameSet};
 use crate::interaction::Interactor;
+use crate::inventory::{Equipment, Inventory};
 use crate::save::{PersistAppExt, SaveId, SaveTransform};
 use crate::stats::BaseStats;
 
@@ -20,6 +21,7 @@ const RADIUS: f32 = 0.35;
 const LENGTH: f32 = 1.1;
 /// Distance from the capsule centre to its bottom.
 pub const HALF_HEIGHT: f32 = RADIUS + LENGTH / 2.0;
+const INVENTORY_SLOTS: usize = 20;
 
 pub struct PlayerPlugin;
 
@@ -50,6 +52,7 @@ fn spawn_player(
         SaveTransform,
         Interactor::default(),
         combatant(BaseStats::default()),
+        (Inventory::with_capacity(INVENTORY_SLOTS), Equipment::default()),
         Mesh3d(meshes.add(Capsule3d::new(RADIUS, LENGTH))),
         MeshMaterial3d(materials.add(Color::srgb(0.95, 0.8, 0.3))),
         Transform::from_xyz(0.0, HALF_HEIGHT + 0.5, 0.0),

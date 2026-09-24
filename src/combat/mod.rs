@@ -147,7 +147,7 @@ fn clamp_health(mut query: Query<(&Stats, &mut Health), Changed<Stats>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::stats::{Modifier, ModifierKind};
+    use crate::stats::{Modifier, ModifierKind, ModifierSource};
 
     #[derive(Resource, Default)]
     struct Log {
@@ -259,7 +259,7 @@ mod tests {
             stat: Stat::Attack,
             kind: ModifierKind::Flat,
             value: 100.0,
-            source: buff,
+            source: ModifierSource::Entity(buff),
         });
         let file = capture(source.world_mut()).unwrap();
 
@@ -285,7 +285,7 @@ mod tests {
                 stat: Stat::MaxHealth,
                 kind: ModifierKind::Flat,
                 value: -40.0,
-                source: debuff,
+                source: ModifierSource::Entity(debuff),
             });
         app.update();
 
