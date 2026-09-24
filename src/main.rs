@@ -4,10 +4,14 @@ mod camera;
 mod combat;
 mod data;
 mod game;
+mod hud;
+mod interaction;
 mod items;
 mod player;
 mod save;
 mod stats;
+#[cfg(test)]
+mod test_support;
 mod world;
 
 fn main() {
@@ -28,6 +32,8 @@ fn main() {
             world::WorldPlugin,
             player::PlayerPlugin,
             camera::CameraPlugin,
+            interaction::InteractionPlugin,
+            hud::HudPlugin,
         ))
         .run();
 }

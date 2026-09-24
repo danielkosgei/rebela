@@ -11,7 +11,8 @@ use bevy::prelude::*;
 
 use crate::combat::combatant;
 use crate::game::{AppState, GameSet};
-use crate::save::{PersistAppExt, SaveId};
+use crate::interaction::Interactor;
+use crate::save::{PersistAppExt, SaveId, SaveTransform};
 use crate::stats::BaseStats;
 
 const RADIUS: f32 = 0.35;
@@ -24,7 +25,7 @@ pub struct PlayerPlugin;
 
 impl Plugin for PlayerPlugin {
     fn build(&self, app: &mut App) {
-        app.persist::<Transform>("transform")
+        app.persist_marked::<Transform, SaveTransform>("transform")
             .add_systems(OnExit(AppState::Loading), spawn_player)
             .add_systems(Update, input::read_movement_input.in_set(GameSet::Input))
             .add_systems(
@@ -46,16 +47,20 @@ fn spawn_player(
         Name::new("Player"),
         Player,
         SaveId::new("player"),
+        SaveTransform,
+        Interactor::default(),
         combatant(BaseStats::default()),
         Mesh3d(meshes.add(Capsule3d::new(RADIUS, LENGTH))),
         MeshMaterial3d(materials.add(Color::srgb(0.95, 0.8, 0.3))),
         Transform::from_xyz(0.0, HALF_HEIGHT + 0.5, 0.0),
         // Kinematic: moved only by the controller's move-and-slide, never by
         // the solver. Interpolation smooths fixed-step motion between frames.
-        RigidBody::Kinematic,
-        Collider::capsule(RADIUS, LENGTH),
-        CustomPositionIntegration,
-        TransformInterpolation,
+        (
+            RigidBody::Kinematic,
+            Collider::capsule(RADIUS, LENGTH),
+            CustomPositionIntegration,
+            TransformInterpolation,
+        ),
         CharacterController::default(),
         CharacterState::default(),
         MovementIntent::default(),
@@ -65,42 +70,14 @@ fn spawn_player(
 /// The controller running against real Avian physics, headless.
 #[cfg(test)]
 mod physics_tests {
-    use std::time::Duration;
-
-    use avian3d::prelude::*;
-    use bevy::prelude::*;
-    use bevy::time::TimeUpdateStrategy;
-
     use super::*;
     use crate::stats::Stats;
+    use crate::test_support::{physics_app, run_for as run, spawn_solid as solid};
 
     fn app() -> App {
-        let mut app = App::new();
-        app.add_plugins((
-            MinimalPlugins,
-            TransformPlugin,
-            bevy::asset::AssetPlugin::default(),
-            bevy::mesh::MeshPlugin,
-            bevy::world_serialization::WorldSerializationPlugin,
-            PhysicsPlugins::default(),
-        ))
-        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(
-            1.0 / 60.0,
-        )))
-        .add_systems(FixedUpdate, controller::move_characters);
-        app.finish();
-        app.cleanup();
-
-        solid(&mut app, Vec3::new(40.0, 1.0, 40.0), Transform::from_xyz(0.0, -0.5, 0.0));
+        let mut app = physics_app();
+        app.add_systems(FixedUpdate, controller::move_characters);
         app
-    }
-
-    fn solid(app: &mut App, size: Vec3, transform: Transform) {
-        app.world_mut().spawn((
-            RigidBody::Static,
-            Collider::cuboid(size.x, size.y, size.z),
-            transform,
-        ));
     }
 
     /// A slab of `angle` degrees rising toward -Z, starting at ground level
@@ -133,12 +110,6 @@ mod physics_tests {
                 MovementIntent::default(),
             ))
             .id()
-    }
-
-    fn run(app: &mut App, seconds: f32) {
-        for _ in 0..(seconds * 60.0) as usize {
-            app.update();
-        }
     }
 
     fn pos(app: &App, e: Entity) -> Vec3 {

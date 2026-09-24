@@ -127,33 +127,64 @@ pub trait PersistAppExt {
     fn persist<C>(&mut self, name: &'static str) -> &mut Self
     where
         C: Component + Serialize + DeserializeOwned;
+
+    /// Like [`persist`](Self::persist), but only for entities that also have
+    /// marker `M`. For common components that are only sometimes state,
+    /// e.g. `Transform` is saved for things that roam ([`SaveTransform`]) but
+    /// not for authored level objects, whose placement comes from the level.
+    fn persist_marked<C, M>(&mut self, name: &'static str) -> &mut Self
+    where
+        C: Component + Serialize + DeserializeOwned,
+        M: Component;
 }
+
+/// Marks a saved entity whose `Transform` is part of its saved state.
+#[derive(Component, Debug, Default)]
+pub struct SaveTransform;
 
 impl PersistAppExt for App {
     fn persist<C>(&mut self, name: &'static str) -> &mut Self
     where
         C: Component + Serialize + DeserializeOwned,
     {
-        let mut registry = self
-            .world_mut()
-            .get_resource_or_insert_with(PersistRegistry::default);
-        assert!(
-            registry.persisters.iter().all(|p| p.name != name),
-            "persisted component name `{name}` registered twice"
-        );
-        registry.persisters.push(Persister {
-            name,
-            save: save_component::<C>,
-            load: load_component::<C>,
-        });
-        self
+        register(self, name, save_component::<C>, load_component::<C>)
     }
+
+    fn persist_marked<C, M>(&mut self, name: &'static str) -> &mut Self
+    where
+        C: Component + Serialize + DeserializeOwned,
+        M: Component,
+    {
+        register(self, name, save_marked_component::<C, M>, load_component::<C>)
+    }
+}
+
+fn register<'a>(app: &'a mut App, name: &'static str, save: SaveFn, load: LoadFn) -> &'a mut App {
+    let mut registry = app
+        .world_mut()
+        .get_resource_or_insert_with(PersistRegistry::default);
+    assert!(
+        registry.persisters.iter().all(|p| p.name != name),
+        "persisted component name `{name}` registered twice"
+    );
+    registry.persisters.push(Persister { name, save, load });
+    app
 }
 
 fn save_component<C: Component + Serialize>(
     entity: &EntityRef,
 ) -> Option<Result<Box<RawValue>, ron::Error>> {
     entity.get::<C>().map(RawValue::from_rust)
+}
+
+fn save_marked_component<C: Component + Serialize, M: Component>(
+    entity: &EntityRef,
+) -> Option<Result<Box<RawValue>, ron::Error>> {
+    if entity.contains::<M>() {
+        save_component::<C>(entity)
+    } else {
+        None
+    }
 }
 
 fn load_component<C: Component + DeserializeOwned>(
@@ -350,6 +381,31 @@ mod tests {
         restore(app.world_mut(), &file).unwrap();
         let world = app.world_mut();
         assert_eq!(world.query::<&Gold>().single(world).unwrap(), &Gold(5));
+    }
+
+    #[test]
+    fn marked_components_are_saved_only_with_their_marker() {
+        #[derive(Component)]
+        struct Roams;
+
+        let mut app = app();
+        app.persist_marked::<Transform, Roams>("transform");
+        app.world_mut()
+            .spawn((SaveId::new("npc"), Roams, Transform::from_xyz(1.0, 2.0, 3.0)));
+        app.world_mut()
+            .spawn((SaveId::new("door"), Transform::from_xyz(5.0, 0.0, 0.0)));
+
+        let file = capture(app.world_mut()).unwrap();
+        let has_transform = |id: &str| {
+            file.entities
+                .iter()
+                .find(|r| r.id.0 == id)
+                .unwrap()
+                .components
+                .contains_key("transform")
+        };
+        assert!(has_transform("npc"));
+        assert!(!has_transform("door"));
     }
 
     #[test]

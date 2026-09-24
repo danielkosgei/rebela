@@ -2,16 +2,21 @@
 //! with the shapes a character controller has to handle: flat ground, walls,
 //! a walkable ramp, a too-steep ramp, steps and ledges to jump on.
 
+mod props;
+
+use props::Sign;
+
 use avian3d::prelude::*;
 use bevy::prelude::*;
 
 use crate::game::AppState;
+use crate::interaction::Interactable;
 
 pub struct WorldPlugin;
 
 impl Plugin for WorldPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(PhysicsPlugins::default())
+        app.add_plugins((PhysicsPlugins::default(), props::PropsPlugin))
             .insert_resource(ClearColor(Color::srgb(0.55, 0.66, 0.78)))
             .add_systems(OnExit(AppState::Loading), spawn_test_level);
     }
@@ -106,6 +111,57 @@ fn spawn_test_level(
             material,
         );
     }
+
+    // A wall with a doorway, and a door in it (its open state is saved).
+    for x in [-5.5, 5.5] {
+        solid(
+            &mut commands,
+            "Doorway wall",
+            Vec3::new(9.0, 3.0, 0.4),
+            Transform::from_xyz(x, 1.5, 18.0),
+            &block_mat,
+        );
+    }
+    solid(
+        &mut commands,
+        "Lintel",
+        Vec3::new(2.0, 0.6, 0.4),
+        Transform::from_xyz(0.0, 2.7, 18.0),
+        &block_mat,
+    );
+    // Post for the sign below.
+    solid(
+        &mut commands,
+        "Sign post",
+        Vec3::new(0.1, 1.2, 0.1),
+        Transform::from_xyz(3.0, 0.6, -3.0),
+        &block_mat,
+    );
+
+    let door_size = Vec2::new(2.0, 2.4);
+    commands.spawn(props::door(
+        "test_level/door",
+        Transform::from_xyz(-1.0, 0.0, 18.0),
+        door_size,
+        meshes.add(Cuboid::new(door_size.x, door_size.y, 0.1)),
+        materials.add(Color::srgb(0.45, 0.3, 0.2)),
+    ));
+
+    // A sign near the spawn point.
+    let board = Cuboid::new(1.0, 0.6, 0.08);
+    commands.spawn((
+        Name::new("Sign"),
+        LevelRoot,
+        Sign {
+            text: "Rebela test grounds. There is a door behind you, to the south.".into(),
+        },
+        Interactable::new("Read"),
+        Mesh3d(meshes.add(board)),
+        MeshMaterial3d(materials.add(Color::srgb(0.75, 0.6, 0.4))),
+        RigidBody::Static,
+        Collider::from(board),
+        Transform::from_xyz(3.0, 1.4, -3.0),
+    ));
 
     commands.spawn((
         Name::new("Sun"),
