@@ -1,8 +1,10 @@
 use bevy::prelude::*;
 
+mod combat;
 mod data;
 mod game;
 mod items;
+mod stats;
 
 fn main() {
     App::new()
@@ -13,6 +15,6 @@ fn main() {
             }),
             ..default()
         }))
-        .add_plugins((game::GamePlugin, items::ItemsPlugin))
+        .add_plugins((game::GamePlugin, items::ItemsPlugin, combat::CombatPlugin))
         .run();
 }
