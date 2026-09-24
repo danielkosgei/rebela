@@ -10,6 +10,17 @@
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use crate::save::PersistAppExt;
+
+pub struct StatsPlugin;
+
+impl Plugin for StatsPlugin {
+    fn build(&self, app: &mut App) {
+        // Saves base values only; modifiers are rebuilt by their sources.
+        app.persist::<Stats>("stats");
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Stat {
     MaxHealth,

@@ -4,6 +4,7 @@ mod combat;
 mod data;
 mod game;
 mod items;
+mod save;
 mod stats;
 
 fn main() {
@@ -15,6 +16,12 @@ fn main() {
             }),
             ..default()
         }))
-        .add_plugins((game::GamePlugin, items::ItemsPlugin, combat::CombatPlugin))
+        .add_plugins((
+            game::GamePlugin,
+            save::SavePlugin,
+            items::ItemsPlugin,
+            stats::StatsPlugin,
+            combat::CombatPlugin,
+        ))
         .run();
 }

@@ -13,13 +13,15 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::game::GameSet;
+use crate::save::PersistAppExt;
 use crate::stats::{BaseStats, Stat, Stats};
 
 pub struct CombatPlugin;
 
 impl Plugin for CombatPlugin {
     fn build(&self, app: &mut App) {
-        app.add_observer(apply_damage)
+        app.persist::<Health>("health")
+            .add_observer(apply_damage)
             .add_observer(apply_heal)
             .add_systems(Update, clamp_health.in_set(GameSet::Simulation));
     }
@@ -238,6 +240,36 @@ mod tests {
 
         app.world_mut().trigger(Heal { entity: e, amount: 500.0 });
         assert_eq!(hp(&app, e), 100.0);
+    }
+
+    #[test]
+    fn save_restores_health_and_base_stats_but_not_modifiers() {
+        use crate::save::{SaveId, capture, restore};
+        use crate::stats::StatsPlugin;
+
+        let mut source = app();
+        source.add_plugins(StatsPlugin);
+        let buff = source.world_mut().spawn_empty().id();
+        let e = source
+            .world_mut()
+            .spawn((SaveId::new("player"), combatant(BaseStats { attack: 12.0, ..default() })))
+            .id();
+        hit(&mut source, e, 25.0, DamageKind::True);
+        source.world_mut().get_mut::<Stats>(e).unwrap().add_modifier(Modifier {
+            stat: Stat::Attack,
+            kind: ModifierKind::Flat,
+            value: 100.0,
+            source: buff,
+        });
+        let file = capture(source.world_mut()).unwrap();
+
+        let mut target = app();
+        target.add_plugins(StatsPlugin);
+        restore(target.world_mut(), &file).unwrap();
+        let world = target.world_mut();
+        let (health, stats) = world.query::<(&Health, &Stats)>().single(world).unwrap();
+        assert_eq!(health.current, 75.0);
+        assert_eq!(stats.get(Stat::Attack), 12.0);
     }
 
     #[test]
