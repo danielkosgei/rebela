@@ -83,6 +83,32 @@ fn the_game_boots_plays_and_opens_every_menu() {
     go_to(&mut app, AppState::Playing);
     assert!(!named(&mut app, "Inventory screen"), "screen despawns on exit");
 
+    // Talk to the NPC through the real interaction event.
+    let player = {
+        let world = app.world_mut();
+        world.query_filtered::<Entity, With<Player>>().single(world).unwrap()
+    };
+    let hunter = {
+        let world = app.world_mut();
+        world
+            .query::<(Entity, &Name)>()
+            .iter(world)
+            .find(|(_, n)| n.as_str() == "Old Hunter")
+            .map(|(e, _)| e)
+            .expect("the level has the Old Hunter")
+    };
+    app.world_mut().trigger(crate::interaction::Interact {
+        entity: hunter,
+        actor: player,
+    });
+    for _ in 0..3 {
+        app.update();
+    }
+    assert_eq!(state(&app), AppState::Dialogue);
+    assert!(named(&mut app, "Dialogue"));
+    go_to(&mut app, AppState::Playing);
+    assert!(!named(&mut app, "Dialogue"));
+
     go_to(&mut app, AppState::Paused);
     assert!(named(&mut app, "Pause menu"));
     go_to(&mut app, AppState::Playing);

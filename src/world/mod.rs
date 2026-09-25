@@ -17,6 +17,8 @@ use crate::interaction::Interactable;
 use crate::inventory::{Chest, Inventory, ItemStack, pickup};
 use crate::items::{ItemDef, ItemId};
 use crate::save::SaveId;
+use crate::story::Talker;
+use crate::story::dialogue::DialogueId;
 
 pub struct WorldPlugin;
 
@@ -209,6 +211,22 @@ fn spawn_test_level(
         RigidBody::Static,
         Collider::from(chest),
         Transform::from_xyz(6.0, 0.4, 2.0),
+    ));
+
+    // Someone to talk to, near the spawn point.
+    let npc = Capsule3d::new(0.35, 1.1);
+    commands.spawn((
+        Name::new("Old Hunter"),
+        LevelRoot,
+        Talker {
+            dialogue: DialogueId::new("hunter"),
+        },
+        Interactable::new("Talk to"),
+        Mesh3d(meshes.add(npc)),
+        MeshMaterial3d(materials.add(Color::srgb(0.3, 0.45, 0.75))),
+        RigidBody::Static,
+        Collider::capsule(0.35, 1.1),
+        Transform::from_xyz(-3.5, 0.9, 2.5).looking_at(Vec3::new(0.0, 0.9, 0.0), Vec3::Y),
     ));
 
     // Wolves, away from the spawn point. Each has its own material so it can

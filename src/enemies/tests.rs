@@ -143,6 +143,7 @@ fn killing_a_wolf_drops_saved_loot_and_hides_it() {
     );
     assert_eq!(app.world().get::<Visibility>(wolf), Some(&Visibility::Hidden));
     assert!(app.world().get::<ColliderDisabled>(wolf).is_some());
+    assert_eq!(app.world().resource::<WorldFlags>().get("killed.wolf"), 1);
 }
 
 #[test]

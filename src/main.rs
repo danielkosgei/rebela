@@ -17,6 +17,7 @@ mod save;
 #[cfg(test)]
 mod smoke_test;
 mod stats;
+mod story;
 #[cfg(test)]
 mod test_support;
 mod ui;
@@ -52,6 +53,7 @@ fn add_game_plugins(app: &mut App) {
             camera::CameraPlugin,
             interaction::InteractionPlugin,
             inventory::InventoryPlugin,
+            story::StoryPlugin,
             hud::HudPlugin,
         ));
 }

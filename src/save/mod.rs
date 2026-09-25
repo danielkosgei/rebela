@@ -12,6 +12,9 @@
 //!   registered components stored as RON. Loading updates the entity that has
 //!   the same `SaveId`, or spawns one if none exists. A record is the entity's
 //!   whole saved state: registered components it doesn't list are removed.
+//! - Global state (world flags, the quest log...) lives in resources saved
+//!   with [`PersistAppExt::persist_resource`]; one missing from a save is
+//!   reset to its default.
 //! - Entities created during play (loot drops...) use [`SaveId::unique`] and
 //!   must be re-creatable from their saved components alone; visuals are added
 //!   by systems reacting to those components.
@@ -77,6 +80,9 @@ impl SaveId {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct SaveFile {
     pub version: u32,
+    /// Registered resource name -> the resource as RON.
+    #[serde(default)]
+    pub resources: BTreeMap<String, Box<RawValue>>,
     pub entities: Vec<EntityRecord>,
 }
 
@@ -139,6 +145,19 @@ struct Persister {
 #[derive(Resource, Default)]
 pub struct PersistRegistry {
     persisters: Vec<Persister>,
+    resources: Vec<ResourcePersister>,
+}
+
+type SaveResourceFn = fn(&World) -> Option<Result<Box<RawValue>, ron::Error>>;
+type LoadResourceFn = fn(&mut World, &RawValue) -> Result<(), ron::error::SpannedError>;
+type ResetResourceFn = fn(&mut World);
+
+#[derive(Clone, Copy)]
+struct ResourcePersister {
+    name: &'static str,
+    save: SaveResourceFn,
+    load: LoadResourceFn,
+    reset: ResetResourceFn,
 }
 
 pub trait PersistAppExt {
@@ -156,6 +175,15 @@ pub trait PersistAppExt {
     where
         C: Component + Serialize + DeserializeOwned,
         M: Component;
+
+    /// Saves resource `R` under `name` (initialising it if needed). Loading a
+    /// save without it resets it to `R::default()`.
+    fn persist_resource<R>(&mut self, name: &'static str) -> &mut Self
+    where
+        R: Resource<Mutability = bevy::ecs::component::Mutable>
+            + Default
+            + Serialize
+            + DeserializeOwned;
 }
 
 /// Marks a saved entity whose `Transform` is part of its saved state. Saved
@@ -183,6 +211,34 @@ impl PersistAppExt for App {
         M: Component,
     {
         register(self, name, save_marked_component::<C, M>, load_component::<C>, None)
+    }
+
+    fn persist_resource<R>(&mut self, name: &'static str) -> &mut Self
+    where
+        R: Resource<Mutability = bevy::ecs::component::Mutable>
+            + Default
+            + Serialize
+            + DeserializeOwned,
+    {
+        self.init_resource::<R>();
+        let mut registry = self
+            .world_mut()
+            .get_resource_or_insert_with(PersistRegistry::default);
+        assert!(
+            registry.resources.iter().all(|p| p.name != name),
+            "persisted resource name `{name}` registered twice"
+        );
+        registry.resources.push(ResourcePersister {
+            name,
+            save: |world| world.get_resource::<R>().map(RawValue::from_rust),
+            load: |world, raw| {
+                let value: R = raw.into_rust()?;
+                world.insert_resource(value);
+                Ok(())
+            },
+            reset: |world| world.insert_resource(R::default()),
+        });
+        self
     }
 }
 
@@ -258,8 +314,16 @@ pub fn capture(world: &mut World) -> Result<SaveFile, SaveError> {
     }
     entities.sort_by(|a, b| a.id.cmp(&b.id));
 
+    let mut resources = BTreeMap::new();
+    for p in world.resource::<PersistRegistry>().resources.clone() {
+        if let Some(raw) = (p.save)(world) {
+            resources.insert(p.name.to_string(), raw.map_err(SaveError::Encode)?);
+        }
+    }
+
     Ok(SaveFile {
         version: SAVE_VERSION,
+        resources,
         entities,
     })
 }
@@ -270,6 +334,27 @@ pub fn restore(world: &mut World, file: &SaveFile) -> Result<(), SaveError> {
     if file.version > SAVE_VERSION {
         return Err(SaveError::UnsupportedVersion(file.version));
     }
+
+    for p in world.resource::<PersistRegistry>().resources.clone() {
+        match file.resources.get(p.name) {
+            Some(raw) => (p.load)(world, raw).map_err(|err| SaveError::Component {
+                name: p.name,
+                reason: err.to_string(),
+            })?,
+            None => (p.reset)(world),
+        }
+    }
+    for name in file.resources.keys() {
+        let known = world
+            .resource::<PersistRegistry>()
+            .resources
+            .iter()
+            .any(|p| p.name == name);
+        if !known {
+            warn!("save: skipping unknown resource `{name}`");
+        }
+    }
+
     let persisters: HashMap<&str, Persister> = world
         .resource::<PersistRegistry>()
         .persisters
@@ -479,6 +564,29 @@ mod tests {
         assert_eq!(app.world().get::<Gold>(npc), Some(&Gold(5)));
     }
 
+    #[derive(Resource, Default, Debug, PartialEq, Serialize, Deserialize)]
+    struct Counters(BTreeMap<String, i32>);
+
+    #[test]
+    fn resources_round_trip_and_reset_when_missing() {
+        let mut app = app();
+        app.persist_resource::<Counters>("counters");
+        app.world_mut()
+            .resource_mut::<Counters>()
+            .0
+            .insert("wolves".into(), 2);
+        let file = roundtrip_text(&capture(app.world_mut()).unwrap());
+
+        app.world_mut().resource_mut::<Counters>().0.clear();
+        restore(app.world_mut(), &file).unwrap();
+        assert_eq!(app.world().resource::<Counters>().0.get("wolves"), Some(&2));
+
+        // A save from before the resource existed resets it.
+        let old: SaveFile = ron::from_str("(version: 1, entities: [])").unwrap();
+        restore(app.world_mut(), &old).unwrap();
+        assert!(app.world().resource::<Counters>().0.is_empty());
+    }
+
     #[test]
     fn unique_ids_differ() {
         assert_ne!(SaveId::unique("drop"), SaveId::unique("drop"));
@@ -489,6 +597,7 @@ mod tests {
         let mut app = app();
         let file = SaveFile {
             version: SAVE_VERSION + 1,
+            resources: BTreeMap::new(),
             entities: Vec::new(),
         };
         assert!(matches!(

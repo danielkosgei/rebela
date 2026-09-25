@@ -1,0 +1,20 @@
+[
+    (
+        id: "wolf_trouble",
+        name: "Wolf Trouble",
+        stages: [
+            (
+                description: "Kill the wolves roaming the grounds ({killed.wolf}/2)",
+                complete_when: Flag("killed.wolf", Ge, 2),
+            ),
+            (
+                description: "Tell the Old Hunter the wolves are dead",
+                complete_when: Flag("wolf_trouble.reported", Ge, 1),
+                on_complete: [
+                    GiveItem("potion_small", 3),
+                    SetFlag("hunter.friend", 1),
+                ],
+            ),
+        ],
+    ),
+]

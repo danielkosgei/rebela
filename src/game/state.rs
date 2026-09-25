@@ -12,6 +12,8 @@ pub enum AppState {
     Paused,
     /// The inventory screen.
     Inventory,
+    /// Talking to someone.
+    Dialogue,
 }
 
 pub(super) fn on_enter_playing() {

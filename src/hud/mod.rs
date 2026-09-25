@@ -1,6 +1,7 @@
 //! In-game HUD: health, the last-hit target, the interaction prompt and
 //! short on-screen messages. Styled with the `ui` theme.
 
+mod quest_tracker;
 mod vitals;
 
 use bevy::prelude::*;
@@ -14,7 +15,7 @@ pub struct HudPlugin;
 
 impl Plugin for HudPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(vitals::plugin)
+        app.add_plugins((vitals::plugin, quest_tracker::plugin))
             .add_systems(Startup, spawn_hud)
             .add_observer(show_notification)
             .add_systems(Update, update_prompt.in_set(GameSet::Presentation))

@@ -91,18 +91,24 @@ pub fn screen<S: States>(state: S) -> impl Bundle {
 
 /// A bordered box laying out its children in a column.
 pub fn panel() -> impl Bundle {
-    panel_with(FlexDirection::Column)
+    panel_with(FlexDirection::Column, Val::Auto)
+}
+
+/// A column panel of a fixed width.
+pub fn panel_width(width: Val) -> impl Bundle {
+    panel_with(FlexDirection::Column, width)
 }
 
 /// A bordered box laying out its children side by side.
 pub fn panel_row() -> impl Bundle {
-    panel_with(FlexDirection::Row)
+    panel_with(FlexDirection::Row, Val::Auto)
 }
 
-fn panel_with(direction: FlexDirection) -> impl Bundle {
+fn panel_with(direction: FlexDirection, width: Val) -> impl Bundle {
     (
         Node {
             flex_direction: direction,
+            width,
             row_gap: px(theme::GAP),
             column_gap: px(theme::PADDING * 1.5),
             padding: UiRect::all(px(theme::PADDING)),

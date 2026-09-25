@@ -1,0 +1,60 @@
+[
+    (
+        id: "hunter",
+        speaker: "Old Hunter",
+        // The first entry whose condition holds is where the conversation starts.
+        entries: [
+            (when: Some(Quest("wolf_trouble", Completed)), node: "thanks"),
+            (when: Some(Quest("wolf_trouble", AtStage(1))), node: "report"),
+            (when: Some(Quest("wolf_trouble", Active)), node: "waiting"),
+            (node: "intro"),
+        ],
+        nodes: [
+            (
+                id: "intro",
+                text: "You're new here. Two wolves have been circling these grounds, and my knees aren't what they were.",
+                choices: [
+                    (text: "I'll deal with them.", effects: [StartQuest("wolf_trouble")], next: Some("accepted")),
+                    (text: "What is this place?", next: Some("place")),
+                    (text: "Not now."),
+                ],
+            ),
+            (
+                id: "place",
+                text: "Test grounds. Blocks to climb, ramps to slide down, a door that squeaks. Somebody's idea of a world.",
+                choices: [(text: "About those wolves...", next: Some("intro"))],
+            ),
+            (
+                id: "accepted",
+                text: "Good. One prowls west of the doorway, one east. Mind the bite: you'll see it coming if you watch.",
+                choices: [(text: "I'll be back.")],
+            ),
+            (
+                id: "waiting",
+                text: "Still hear them howling. {killed.wolf} down so far.",
+                choices: [(text: "On it.")],
+            ),
+            (
+                id: "report",
+                text: "Quiet out there now. Your doing?",
+                choices: [
+                    (
+                        text: "Both wolves are dead.",
+                        when: Some(Flag("killed.wolf", Ge, 2)),
+                        effects: [SetFlag("wolf_trouble.reported", 1)],
+                        next: Some("rewarded"),
+                    ),
+                ],
+            ),
+            (
+                id: "rewarded",
+                text: "Then take these. Potions keep better than gratitude.",
+                choices: [(text: "Thanks.")],
+            ),
+            (
+                id: "thanks",
+                text: "The grounds are quiet thanks to you.",
+            ),
+        ],
+    ),
+]

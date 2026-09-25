@@ -23,6 +23,7 @@ use crate::items::{ItemDef, ItemId};
 use crate::player::{CharacterController, CharacterState, MovementIntent};
 use crate::save::{SaveId, SaveTransform};
 use crate::stats::BaseStats;
+use crate::story::WorldFlags;
 
 pub struct EnemiesPlugin;
 
@@ -36,7 +37,9 @@ impl Plugin for EnemiesPlugin {
 /// Everything except loading the definitions, so tests can supply their own.
 pub fn runtime(app: &mut App) {
     app.init_resource::<LootRng>()
+        .init_resource::<WorldFlags>()
         .add_observer(drop_loot)
+        .add_observer(count_kill)
         .add_observer(hide_the_dead)
         .add_observer(revive)
         .add_systems(Update, ai::run_enemy_ai.in_set(GameSet::Simulation));
@@ -200,6 +203,14 @@ fn drop_loot(
             SaveTransform,
             Transform::from_translation(ground + offset),
         ));
+    }
+}
+
+/// Records every kill as the flag `killed.<enemy id>`, for quests and
+/// dialogue. Loading a dead enemy doesn't count again: only `Died` does.
+fn count_kill(died: On<Died>, enemies: Query<&Enemy>, mut flags: ResMut<WorldFlags>) {
+    if let Ok(enemy) = enemies.get(died.entity) {
+        flags.add(format!("killed.{}", enemy.def.0), 1);
     }
 }
 

@@ -28,6 +28,7 @@ impl Plugin for ControlsPlugin {
             .add_systems(OnEnter(AppState::Playing), activate_contexts)
             .add_systems(OnEnter(AppState::Paused), activate_contexts)
             .add_systems(OnEnter(AppState::Inventory), activate_contexts)
+            .add_systems(OnEnter(AppState::Dialogue), activate_contexts)
             .add_observer(open_pause_menu)
             .add_observer(open_inventory)
             .add_observer(close_menu)
@@ -197,7 +198,10 @@ fn activate_contexts(
     menus: Query<Entity, With<MenuControls>>,
 ) {
     let playing = *state.get() == AppState::Playing;
-    let in_menu = matches!(state.get(), AppState::Paused | AppState::Inventory);
+    let in_menu = matches!(
+        state.get(),
+        AppState::Paused | AppState::Inventory | AppState::Dialogue
+    );
     for entity in &gameplay {
         commands
             .entity(entity)
